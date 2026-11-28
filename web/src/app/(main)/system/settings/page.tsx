@@ -441,7 +441,7 @@ export default function SystemSettingsPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <ShieldAlertIcon className="size-4" />
-              {t("Default target approval gate")}
+              {t("Confine new tasks to their scope")}
             </CardTitle>
             <CardDescription id="target-gate-default-description">
               {rich(

@@ -2767,7 +2767,7 @@
   "DOCX (ID)": "DOCX (ID)",
   "DOCX export failed": "DOCX 导出失败",
   "Generating…": "正在生成…",
-  "Default target approval gate": "默认目标审批门",
+  "Confine new tasks to their scope": "将新任务限制在其范围内",
   "Off by default. When enabled, every new task starts with its target gate on, so the agent's requests are confined to assets inside the task's scope: a request to an out-of-scope host is blocked or sent to the approval queue. <b>This stops a scan from spreading to other domains discovered during recon.</b>": "默认关闭。启用后，每个新任务启动时目标门即开启，代理的请求被限制在任务范围内的资产：对范围外主机的请求会被拦截或送入审批队列。<b>这可防止扫描蔓延到侦察阶段发现的其他域名。</b>",
   "In-scope targets still run automatically, with no approval prompt. This is a default for tasks created afterwards; it never changes a task that already exists, and a task can still be overridden individually via the API.": "范围内的目标仍自动执行，不会弹出审批。这是对此后创建的任务的默认设置；不会更改已存在的任务，且每个任务仍可通过 API 单独覆盖。",
   "On · new tasks confine scanning to their scope": "开 · 新任务将扫描限制在其范围内",
