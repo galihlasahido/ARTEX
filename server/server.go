@@ -2335,6 +2335,15 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid JSON")
 		return
 	}
+	// Linking a company pulls its assets into the task. By-name resolution already
+	// runs within the task owner's namespace, but a numeric company id must be
+	// checked so a user cannot attach another tenant's company by id.
+	if body.Kind == "company" {
+		if id, e := strconv.ParseInt(strings.TrimSpace(body.Value), 10, 64); e == nil && !s.canAccessCompany(r, id) {
+			writeErr(w, 403, "you do not have access to that company")
+			return
+		}
+	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	ts, err := as.AddAgentScope(taskID, body.Kind, body.Value, body.Reason, "manual")
 	if err != nil {
@@ -4599,7 +4608,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	agentMessage, ok := s.prepareChatMentionMessage(w, req.Message)
+	agentMessage, ok := s.prepareChatMentionMessage(w, r, req.Message)
 	if !ok {
 		return
 	}

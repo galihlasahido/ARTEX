@@ -72,6 +72,11 @@ func TestWorkspaceAccess(t *testing.T) {
 	if code, _ := g.doAs(t, bTok, "GET", "/api/workspace/read?path=tasks/"+aTid+"/a.txt", ""); code != 400 {
 		t.Fatalf("B read A's file = %d, want 400 (denied)", code)
 	}
+	// Traversal must be classified on the canonical path: B owns bTid, but
+	// escaping into A's task via ".." is still denied.
+	if code, _ := g.doAs(t, bTok, "GET", "/api/workspace/read?path=tasks/"+bTid+"/../"+aTid+"/a.txt", ""); code != 400 {
+		t.Fatalf("B read A's file via traversal = %d, want 400 (denied)", code)
+	}
 
 	// Shared non-attributable area (drafts) is denied to a non-admin.
 	if code, _ := g.doAs(t, aTok, "GET", "/api/workspace/list?path=drafts", ""); code != 400 {

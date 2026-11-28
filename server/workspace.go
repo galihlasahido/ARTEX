@@ -36,7 +36,15 @@ func (s *Server) wsResolveConfined(r *http.Request, rel string, forList bool) (c
 	if workspacePathDenied(cp.realRoot, cp.realPath) {
 		return confinedPath{}, false
 	}
-	if !s.wsAllowed(r, rel, forList) {
+	// Classify the CANONICAL path (symlinks resolved, ".." collapsed), not the
+	// raw request path: otherwise "tasks/<mine>/../<theirs>/f" or a symlink inside
+	// the caller's own task dir would be classified as the caller's while
+	// resolving to another user's subtree.
+	canonRel, err := filepath.Rel(cp.realRoot, cp.realPath)
+	if err != nil {
+		return confinedPath{}, false
+	}
+	if !s.wsAllowed(r, filepath.ToSlash(canonRel), forList) {
 		return confinedPath{}, false
 	}
 	return cp, true
@@ -61,12 +69,8 @@ func wsPathClass(rel string) (kind, id string) {
 		}
 		return "task", segs[1]
 	case "archives":
-		if len(segs) == 1 || (segs[1] == "tasks" && len(segs) == 2) {
-			return "container", ""
-		}
-		if segs[1] == "tasks" {
-			return "task", segs[2]
-		}
+		// archives/tasks/<x> is keyed by archive id, not task id, so it cannot be
+		// safely mapped to a task owner; keep completed-task archives admin-only.
 		return "deny", ""
 	case "spill":
 		if len(segs) == 1 {
