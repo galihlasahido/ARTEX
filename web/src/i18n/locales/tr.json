@@ -2842,5 +2842,5 @@
   "Hide": "Sembunyikan",
   "Show": "Tampilkan",
   "Mobile infra": "Infra mobile",
-  "Add this host (or 127.0.0.1) so the agent reaches ARTEX's core/recorder/adb without approval — for mobile tasks": "Tambahkan host ini (atau 127.0.0.1) agar agent mencapai core/recorder/adb ARTEX tanpa approval — untuk task mobile"
+  "Add this host (or 10.0.2.2, the emulator's alias for the recorder host) so the agent reaches ARTEX's core/recorder/adb without approval — for mobile tasks": "Tambahkan host ini (atau 10.0.2.2, alias emulator untuk host recorder) agar agent mencapai core/recorder/adb ARTEX tanpa approval — untuk task mobile"
 }

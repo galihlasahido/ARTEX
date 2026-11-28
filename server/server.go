@@ -1965,6 +1965,22 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Mobile tasks drive the emulator's proxy to the ARTEX recorder via 10.0.2.2
+	// (the emulator's alias for this host when ARTEX runs in Docker on the same
+	// box). That destination is out-of-scope by default, so the first
+	// `settings put global http_proxy 10.0.2.2:8788` would always need approval.
+	// When the goal/description references it (the mobile templates do), pre-add
+	// it to task scope so mobile runs are not interrupted — the loopback-safe
+	// equivalent of the Overview "Mobile infra" button. Best-effort: a failure
+	// here never fails task creation.
+	if as := s.m.Assets(); as != nil && strings.Contains(req.Goal+" "+req.Description, "10.0.2.2") {
+		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
+		if _, err := as.AddAgentScope(taskNum, "ip", "10.0.2.2", "mobile infra: ARTEX recorder (auto-added at create)", "manual"); err != nil {
+			log.Printf("[task] auto-scope 10.0.2.2 for mobile task #%s failed: %v", t.ID, err)
+		} else {
+			log.Printf("[task] auto-added 10.0.2.2 to scope of mobile task #%s (recorder)", t.ID)
+		}
+	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)

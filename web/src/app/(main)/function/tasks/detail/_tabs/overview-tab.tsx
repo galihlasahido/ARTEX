@@ -305,13 +305,16 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
-  // One-click: add ARTEX's own host (the value field, or 127.0.0.1) to this
+  // One-click: add ARTEX's own host (the value field, or 10.0.2.2) to this
   // task's scope so the agent can reach the core / recorder / adb plumbing
-  // without an out-of-scope approval. Scope — unlike target-gate exemptions —
-  // accepts loopback, and an in-scope target bypasses the gate. Type a different
-  // IP in the value field first when the emulator / adb runs on another machine.
+  // without an out-of-scope approval. Default 10.0.2.2 = the emulator's alias for
+  // this host, where the recorder (:8788) lives when ARTEX runs in Docker on the
+  // same machine — that proxy destination is what the target gate flags. Scope —
+  // unlike target-gate exemptions — accepts loopback/private, and an in-scope
+  // target bypasses the gate. Type a different IP first when the emulator runs on
+  // another machine.
   const addMobileInfra = async () => {
-    const host = scopeValueInput.trim() || "127.0.0.1";
+    const host = scopeValueInput.trim() || "10.0.2.2";
     setScopeBusy(true);
     setScopeErr("");
     try {
@@ -922,7 +925,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               disabled={scopeBusy}
               onClick={() => void addMobileInfra()}
               title={t(
-                "Add this host (or 127.0.0.1) so the agent reaches ARTEX's core/recorder/adb without approval — for mobile tasks",
+                "Add this host (or 10.0.2.2, the emulator's alias for the recorder host) so the agent reaches ARTEX's core/recorder/adb without approval — for mobile tasks",
               )}
             >
               <SmartphoneIcon className="size-3.5" /> {t("Mobile infra")}
