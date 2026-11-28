@@ -80,6 +80,11 @@ services:
       # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which the file manager browses.
       # Persisting it keeps users signed in across container rebuilds.
       - ./keys:/app/keys
+      # adb client key (/root/.android/adbkey) used by the mobile-node bridge. Persist it so the
+      # emulator's one-time authorization of this key survives container rebuilds — otherwise each
+      # restart regenerates the key and the emulator rejects adb with "unauthorized" until re-approved.
+      # Kept out of data/ (browsable) as it is an auth credential, like keys/.
+      - ./adbhome:/root/.android
       # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
       # skill changes require no image rebuild — the container reads the host copy.
       - ./skills:/app/skills
