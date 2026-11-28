@@ -1042,10 +1042,6 @@ export interface Me {
   role: "admin" | "user";
 }
 
-// One target-gate exemption: an exact host:port the agent may reach without an
-// out-of-scope approval (e.g. ARTEX's own core/recorder/adb for mobile tasks).
-export type TargetExemption = { host: string; port: number; note?: string };
-
 export interface Settings {
   traffic_capture: boolean;
   agent_traffic_binding: boolean; // agents auto-bind traffic evidence, off by default; does not affect manual binding

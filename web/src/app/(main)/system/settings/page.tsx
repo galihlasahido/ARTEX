@@ -9,7 +9,6 @@ import {
   RadioTowerIcon,
   SearchIcon,
   ShieldAlertIcon,
-  SmartphoneIcon,
   ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -43,8 +42,6 @@ export default function SystemSettingsPage() {
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);
   const [targetGateDefault, setTargetGateDefault] = React.useState(false);
   const [autoApproveDefault, setAutoApproveDefault] = React.useState(false);
-  const [mobileHost, setMobileHost] = React.useState("127.0.0.1");
-  const [savingMobileInfra, setSavingMobileInfra] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
   const [braveKeySet, setBraveKeySet] = React.useState(false);
@@ -210,44 +207,6 @@ export default function SystemSettingsPage() {
         toast.error(t("Save failed: {error}", { error: (e as Error).message }));
       })
       .finally(() => setSaving(false));
-  };
-
-  // Mobile infra: exempt ARTEX's own core / recorder / adb from the target gate
-  // so a mobile task's agent is only gated on the real backend, not its own
-  // plumbing. Tagged "[mobile]" so Add can refresh the host and Remove can undo.
-  const MOBILE_INFRA_TAG = "[mobile]";
-  const MOBILE_INFRA_PORTS: { port: number; note: string }[] = [
-    { port: 8787, note: "ARTEX core (mobile-node API)" },
-    { port: 8788, note: "ARTEX traffic recorder" },
-    { port: 5037, note: "adb server" },
-    { port: 15555, note: "mobile-node adb relay" },
-  ];
-  const addMobileInfra = async () => {
-    const host = mobileHost.trim() || "127.0.0.1";
-    setSavingMobileInfra(true);
-    try {
-      const cur = (await api.targetExemptions()).exemptions ?? [];
-      const kept = cur.filter((e) => !(e.note ?? "").startsWith(MOBILE_INFRA_TAG));
-      const added = MOBILE_INFRA_PORTS.map((p) => ({ host, port: p.port, note: `${MOBILE_INFRA_TAG} ${p.note}` }));
-      await api.setTargetExemptions([...kept, ...added]);
-      toast.success(t("Mobile infra exempted from the target gate (host {host})", { host }));
-    } catch (e) {
-      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
-    } finally {
-      setSavingMobileInfra(false);
-    }
-  };
-  const removeMobileInfra = async () => {
-    setSavingMobileInfra(true);
-    try {
-      const cur = (await api.targetExemptions()).exemptions ?? [];
-      await api.setTargetExemptions(cur.filter((e) => !(e.note ?? "").startsWith(MOBILE_INFRA_TAG)));
-      toast.success(t("Mobile infra exemptions removed"));
-    } catch (e) {
-      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
-    } finally {
-      setSavingMobileInfra(false);
-    }
   };
 
   const toggleInjectWorker = (v: boolean) => {
@@ -543,42 +502,6 @@ export default function SystemSettingsPage() {
               disabled={!loaded || saving}
               onCheckedChange={toggleAutoApproveDefault}
             />
-          </CardContent>
-        </Card>
-
-        <Card className="mb-4 break-inside-avoid md:mb-6">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <SmartphoneIcon className="size-4" />
-              {t("Mobile infrastructure")}
-            </CardTitle>
-            <CardDescription>
-              {t(
-                "For a mobile pentest, the agent reaches ARTEX's own core, traffic recorder and adb — these are plumbing, not pentest targets, so the target gate keeps asking about them. Add them as target-gate exemptions so the agent is only gated on the real backend. Change the host if the emulator / adb runs on a different machine, then Add again.",
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1">
-              <Label htmlFor="mobile-infra-host" className="text-sm font-normal text-muted-foreground">
-                {t("Emulator / ARTEX host")}
-              </Label>
-              <Input
-                id="mobile-infra-host"
-                value={mobileHost}
-                onChange={(e) => setMobileHost(e.target.value)}
-                placeholder="127.0.0.1"
-                disabled={savingMobileInfra}
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button onClick={addMobileInfra} disabled={savingMobileInfra}>
-                {t("Add mobile infra")}
-              </Button>
-              <Button variant="outline" onClick={removeMobileInfra} disabled={savingMobileInfra}>
-                {t("Remove")}
-              </Button>
-            </div>
           </CardContent>
         </Card>
 

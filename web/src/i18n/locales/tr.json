@@ -2841,10 +2841,6 @@
   "Generate": "Buat",
   "Hide": "Sembunyikan",
   "Show": "Tampilkan",
-  "Mobile infrastructure": "Infrastruktur mobile",
-  "For a mobile pentest, the agent reaches ARTEX's own core, traffic recorder and adb — these are plumbing, not pentest targets, so the target gate keeps asking about them. Add them as target-gate exemptions so the agent is only gated on the real backend. Change the host if the emulator / adb runs on a different machine, then Add again.": "Untuk pentest mobile, agent mengakses core ARTEX, traffic recorder, dan adb miliknya sendiri — itu plumbing, bukan target pentest, jadi target gate terus menanyakannya. Tambahkan sebagai pengecualian target-gate agar agent hanya di-gate pada backend sungguhan. Ubah host bila emulator / adb berjalan di mesin berbeda, lalu klik Add lagi.",
-  "Emulator / ARTEX host": "Host emulator / ARTEX",
-  "Add mobile infra": "Tambah infra mobile",
-  "Mobile infra exempted from the target gate (host {host})": "Infra mobile dikecualikan dari target gate (host {host})",
-  "Mobile infra exemptions removed": "Pengecualian infra mobile dihapus"
+  "Mobile infra": "Infra mobile",
+  "Add this host (or 127.0.0.1) so the agent reaches ARTEX's core/recorder/adb without approval — for mobile tasks": "Tambahkan host ini (atau 127.0.0.1) agar agent mencapai core/recorder/adb ARTEX tanpa approval — untuk task mobile"
 }

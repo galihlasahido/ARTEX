@@ -15,6 +15,7 @@ import {
   RefreshCwIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  SmartphoneIcon,
   TargetIcon,
   Trash2Icon,
   XIcon,
@@ -27,8 +28,10 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
+import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
+import { setVisibleInterval } from "@/lib/polling";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
 import type {
   AssetInterceptKind,
@@ -43,8 +46,6 @@ import type {
   TaskNode,
   TaskScopeRow,
 } from "@/lib/types";
-import { setVisibleInterval } from "@/lib/polling";
-import { intlLocale, t } from "@/i18n";
 
 // Cache hit rate = cache read / input (InputTokens already includes the cache_read subset, so the ratio is 0–100%).
 function cacheHitRate(cacheRead: number, input: number): string {
@@ -295,6 +296,26 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     setScopeErr("");
     try {
       await api.addTaskScope(taskId, scopeKind, value);
+      setScopeValueInput("");
+      await loadScope();
+    } catch (e) {
+      setScopeErr(e instanceof Error ? e.message : t("Failed to add"));
+    } finally {
+      setScopeBusy(false);
+    }
+  };
+
+  // One-click: add ARTEX's own host (the value field, or 127.0.0.1) to this
+  // task's scope so the agent can reach the core / recorder / adb plumbing
+  // without an out-of-scope approval. Scope — unlike target-gate exemptions —
+  // accepts loopback, and an in-scope target bypasses the gate. Type a different
+  // IP in the value field first when the emulator / adb runs on another machine.
+  const addMobileInfra = async () => {
+    const host = scopeValueInput.trim() || "127.0.0.1";
+    setScopeBusy(true);
+    setScopeErr("");
+    try {
+      await api.addTaskScope(taskId, "ip", host, "mobile infra (ARTEX core/recorder/adb)");
       setScopeValueInput("");
       await loadScope();
     } catch (e) {
@@ -571,7 +592,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">
-              {t("No goals yet. Once added, the planner dispatches exploration intents from them and judges completion.")}
+              {t(
+                "No goals yet. Once added, the planner dispatches exploration intents from them and judges completion.",
+              )}
             </p>
           )}
         </CardContent>
@@ -715,7 +738,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <TargetIcon className="size-4 text-emerald-500" /> {t("Asset test coverage")}
-              <span className="text-muted-foreground text-xs font-normal">{t("(rough estimate, for reference only)")}</span>
+              <span className="text-muted-foreground text-xs font-normal">
+                {t("(rough estimate, for reference only)")}
+              </span>
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -890,6 +915,17 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               onClick={() => void addScope()}
             >
               <PlusIcon className="size-3.5" /> {t("Add")}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={scopeBusy}
+              onClick={() => void addMobileInfra()}
+              title={t(
+                "Add this host (or 127.0.0.1) so the agent reaches ARTEX's core/recorder/adb without approval — for mobile tasks",
+              )}
+            >
+              <SmartphoneIcon className="size-3.5" /> {t("Mobile infra")}
             </Button>
             {scopeErr && <span className="text-xs text-red-500">{scopeErr}</span>}
           </div>
