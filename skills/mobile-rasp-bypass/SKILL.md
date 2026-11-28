@@ -162,6 +162,42 @@ These run on the emulator/host, never in the ARTEX container. Class/method names
 are build-specific and drift on app updates — the methodology above is what
 carries over; the scripts just save re-typing the idioms.
 
+## Save what works — don't re-derive the bypass
+
+Getting the app past RASP is the expensive part (most of a task's tokens go
+here). Capture it once so the backend phase, a restart, and a later task reuse it
+instead of re-discovering it.
+
+**Within this task (do this every time — automatic):** the moment a script or
+static patch is *confirmed* working (app survives a cold start ≥45 s and reaches
+a usable/trainable state), copy the exact working file into
+`<task-dir>/main/rasp-bypass/` and append one row to
+`<task-dir>/main/rasp-bypass/MANIFEST.md`:
+
+```
+| file | app id | versionCode | RASP vendor | defeats | load command | verified (UTC) |
+```
+
+`<task-dir>/main` persists across restarts and across worker sessions, so the
+backend phase (and any resumed run) loads the proven file from `rasp-bypass/`
+first and only re-derives if the manifest row is missing or the app version
+changed. Save the **working copy with its filled-in CONFIG block**, not the
+generic template. Record a fact pointing at the manifest row so the planner
+routes the backend phase straight to it.
+
+**Across tasks (operator-curated — reuse the whole bypass for the same app):**
+
+- *Fase 1, before any teardown:* check `skills/mobile-rasp-bypass/proven/<app-id>/`
+  for a reviewed bypass whose `versionCode` matches this build. If one matches,
+  load it and jump toward the backend — skip re-discovery entirely.
+- *On a new win:* leave the candidate in this task's `rasp-bypass/` and record a
+  fact that it is ready to promote into `proven/<app-id>/`. Promotion is an
+  operator/commit step on purpose — the skill tree is read-only to the agent at
+  runtime, so proven scripts stay reviewed and can't be silently altered by
+  another task. Do **not** try to write into the skill directory from a worker.
+
+See `proven/README.md` for the library layout.
+
 ## Record the finding
 
 Create/confirm the `app` asset; bind findings to it. For a cleared RASP, record:
@@ -177,6 +213,7 @@ transport) proceeds per `mobile-apk`/`api-security`, through ARTEX's recorder.
 - [ ] Verdict channel (layer 2) identified via stack trace + class/method dump.
 - [ ] Neutralization does not fight (sanitize verdict / hide dialog), not guesswork.
 - [ ] Cold-start verified ≥45 s; not riding stale state.
+- [ ] Working bypass saved to `<task-dir>/main/rasp-bypass/` + MANIFEST row, and a fact points at it.
 - [ ] App runs and is trained to authenticated flows; backend traffic captured.
 - [ ] Backend tested in full (authz/session/JWT/validation), findings bound to assets.
 - [ ] Everything stayed in task scope; minimal masked evidence; not distributed.

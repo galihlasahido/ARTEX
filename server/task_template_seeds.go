@@ -295,7 +295,9 @@ Fase 1 — Konteks statik (opsional tapi disarankan; tanpa upload)
 - Tarik APK yang sudah ter-install dari device: 'adb -s $ARTEX_MOBILE_ADB shell pm path <package>' lalu 'adb pull <path> app.apk'. Jalankan analisis statis skill mobile-apk: 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'. Buat aset 'app' dari package, catat temuan statik (CWE/MASVS, evidence ter-mask), dan emit endpoint backend yang ditemukan sebagai aset 'endpoint'.
 
 Fase 2 — Bypass proteksi mobile (Frida) & arahkan trafik ke recorder
+- PAKAI ULANG DULU: bila 'main/rasp-bypass/MANIFEST.md' (task ini) atau 'skills/mobile-rasp-bypass/proven/<app-id>/' sudah punya skrip yang works untuk versionCode sama, muat itu daripada menurunkan ulang.
 - Nonaktifkan proteksi uji (ikuti skill mobile-apk): 'frida -U -f <package> -l skills/mobile-apk/scripts/frida-bypass.js --no-pause' (universal SSL-pinning + root-detection bypass), atau objection 'android sslpinning disable' + 'android root disable'.
+- SIMPAN YANG BERHASIL: begitu app jalan stabil dengan skrip/opsi tertentu, salin skrip kerja (+CONFIG terisi) ke 'main/rasp-bypass/' + baris MANIFEST.md dan catat fact-nya, agar Fase 3/4 & run lanjutan memuat ulang tanpa menurunkan ulang.
 - Pasang CA MITM ARTEX sebagai system-CA di emulator ter-root: CA ada di data/traffic/_ca/mitmproxy-ca.pem — push & install ke system store (root/Magisk atau remount /system/etc/security/cacerts).
 - Arahkan proxy aplikasi ke recorder ARTEX. Karena ARTEX berjalan di Docker di mesin yang sama dan recorder :8788 di-publish ke host 127.0.0.1:8788, dari emulator Android gunakan alias host '10.0.2.2': 'adb -s $ARTEX_MOBILE_ADB shell settings put global http_proxy 10.0.2.2:8788'. Verifikasi satu request muncul di traffic graph sebelum mengandalkan capture.
 
@@ -323,6 +325,7 @@ Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti & beri tahu oper
 - CATATAN DexGuard: bila proteksi = DexGuard/Guardsquare, JANGAN pakai Frida — keberadaan frida-server saja memicu native gate. Tempuh jalur patch statik (Fase 2b).
 
 Fase 1 — Baseline & identifikasi SDK proteksi (ukur dulu, jangan langsung patch)
+- PAKAI ULANG DULU (bypass itu bagian termahal; jangan diturunkan ulang): (a) cek 'main/rasp-bypass/MANIFEST.md' di task dir ini — bila run sebelumnya sudah menyimpan bypass yang works untuk versionCode yang sama, muat itu & lompat ke Fase 3/4; (b) cek 'skills/mobile-rasp-bypass/proven/<app-id>/' (baca-saja) untuk bypass tereview dengan versionCode cocok. Hanya turunkan ulang bila tak ada yang cocok atau versi app berubah.
 - Baseline tanpa hook: 'am start' / monkey, screenshot, 'adb logcat -d'. Catat APA tepatnya yang menolak (teks dialog / mati senyap / OOM / ANR).
 - Tarik APK ter-install ('pm path <package>' lalu 'adb pull') untuk konteks statik: 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'. Kenali SDK dari lib native & paket (SecIron=com.coralline.sea/libdatajar.so; DexGuard=paket 'o/'+lible5c.so/libm7afc.so; AppSealing=com.appsec.everisk/libAppGuard.so; RJSniffer=rjsniffer; Zimperium=com.zimperium). Buat aset 'app', catat temuan statik (CWE/MASVS, evidence ter-mask) + endpoint backend sebagai aset 'endpoint'.
 - Tracer READ-ONLY dulu (skills/mobile-rasp-bypass/scripts/trace.js): lihat prop/file yang dibaca guard & dari modul mana. Jangan mengubah nilai apa pun di tahap ini.
@@ -336,9 +339,11 @@ Fase 2 — Tembus proteksi via kanal verdict (skill mobile-rasp-bypass; layer 2,
   * RJSniffer → hook rjsniffer.f.onMethodCall; JANGAN throw dari hook (menular ke Dart → app menutup).
   * Zimperium → biasanya bukan blocker (lapor ke server); catat sebagai attack-surface, tak perlu di-bypass.
 - Luncurkan dengan skrip termuat: 'frida -U -f <package> -l <skrip> --no-pause' (atau attach bila spawn SIGSEGV). Bila mati senyap: scripts/death-trace.js + tombstone logcat untuk triase. Verifikasi dari COLD start (>=45s), bukan sekali jalan.
+- SIMPAN YANG BERHASIL (begitu lolos cold-start >=45s): salin skrip kerja (dengan CONFIG terisi, bukan template) ke 'main/rasp-bypass/' + tambah baris MANIFEST.md (file | app id | versionCode | vendor | defeats | load command | verified UTC), dan catat fact yang menunjuk ke baris itu — Fase 3/4 & run lanjutan muat dari sana, tak menurunkan ulang. Bila layak dipakai task lain, catat fact 'siap dipromosikan ke proven/<app-id>/' (operator yang commit; worker TAK menulis ke direktori skill). Lihat skill 'mobile-rasp-bypass' bagian "Save what works".
 
 Fase 2b — Jalur DexGuard (tanpa Frida, patch statik)
 - Decode: 'apktool d app.apk -o decoded'. Jalankan 'python3 skills/mobile-rasp-bypass/scripts/dexguard-trap-patch.py decoded' (dry-run), lalu '--apply' untuk mengecilkan trap new-array hash (OOM/ANR). Terapkan patch gate-method→false & nop cabang throw secara manual (TUKAR OPCODE, bukan register; jangan goto melewati blok trap). Rebuild+sign dengan kunci sendiri, reinstall.
+- SIMPAN resep patch yang berhasil (opcode/offset yang ditukar, skrip rebuild+sign) ke 'main/rasp-bypass/' + baris MANIFEST, sama seperti jalur Frida di atas.
 
 Fase 3 — Pinning/SSL & arahkan trafik ke recorder (setelah app mau jalan)
 - Universal SSL-pinning + root-detection bypass skill mobile-apk (scripts/frida-bypass.js) bila belum tertutup Fase 2. Pasang CA MITM ARTEX (data/traffic/_ca/mitmproxy-ca.pem) sebagai system-CA di emulator ter-root.
