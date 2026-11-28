@@ -207,6 +207,44 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"company": c, "scope": scope})
 }
 
+// putCompanyOwner (PUT /api/companies/{id}/owner, admin) transfers a company to
+// a user and sets its sharing group. Needed because existing companies backfill
+// to the ARTEX bootstrap on deploy; an admin reassigns them and opts them into a
+// group so a team can share one company.
+func (s *Server) putCompanyOwner(w http.ResponseWriter, r *http.Request) {
+	cs := s.companyStore()
+	if cs == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid id")
+		return
+	}
+	var req struct {
+		Owner   string `json:"owner"`
+		GroupID *int64 `json:"group_id"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Owner) == "" {
+		writeErr(w, 400, "owner required")
+		return
+	}
+	if err := cs.SetCompanyOwner(id, strings.TrimSpace(req.Owner), req.GroupID); err != nil {
+		if errors.Is(err, db.ErrCompanyNotFound) {
+			writeErr(w, 404, "company not found")
+			return
+		}
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
 // =====================================================================
 // POST /api/companies/{id}/scope
 // =====================================================================

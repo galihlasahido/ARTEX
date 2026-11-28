@@ -248,6 +248,20 @@ func (s *CompanyStore) UpsertByName(name, owner string) (int64, error) {
 	return id, err
 }
 
+// SetCompanyOwner transfers a company to a new owner and sets (or clears, nil)
+// its sharing group. Admin-only operation. Returns ErrCompanyNotFound if absent.
+func (s *CompanyStore) SetCompanyOwner(id int64, owner string, groupID *int64) error {
+	owner = companyOwnerOrDefault(owner)
+	res, err := s.db.Exec(`UPDATE companies SET owner=$2, group_id=$3, updated_at=now() WHERE id=$1`, id, owner, groupID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrCompanyNotFound
+	}
+	return nil
+}
+
 // CompanyOwner returns a company's owner and group (for access checks). Returns
 // ("", nil, nil) when the company does not exist.
 func (s *CompanyStore) CompanyOwner(id int64) (owner string, groupID *int64, err error) {

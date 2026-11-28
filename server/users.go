@@ -236,6 +236,9 @@ var adminPatterns = map[string]bool{
 	// company at once — it is global maintenance, not a per-company edit, so only
 	// an admin may trigger it.
 	"POST /api/companies/reattribute": true,
+	// Transferring a company's owner / sharing group is an admin action (it is how
+	// backfilled-to-ARTEX companies are handed to their real owners after deploy).
+	"PUT /api/companies/{id}/owner": true,
 
 	// Traffic store: destructive, global, or outbound actions. The recorded MITM
 	// capture has no owner column, so these cannot be safely per-user scoped and
