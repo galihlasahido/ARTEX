@@ -219,6 +219,7 @@ type taskScope struct {
 	admin bool
 	ids   map[string]bool // accessible task ids (empty for an admin — admin short-circuits)
 	exps  map[int64]bool  // the same tasks' exploration ids (for command/tool-execution scoping)
+	convs map[int64]bool  // the caller's own chat conversation ids (for chat-originated approvals)
 }
 
 // requestTaskScope builds the caller's task scope. An absent identity is treated
@@ -248,7 +249,15 @@ func (s *Server) requestTaskScope(r *http.Request) taskScope {
 		ids[t.ID] = true
 		exps[t.ExpID] = true
 	}
-	return taskScope{ids: ids, exps: exps}
+	convs := map[int64]bool{}
+	if s.m.PG() != nil {
+		if cids, err := s.m.PG().ConversationIDsForOwner(p.username); err == nil {
+			for _, id := range cids {
+				convs[id] = true
+			}
+		}
+	}
+	return taskScope{ids: ids, exps: exps, convs: convs}
 }
 
 // restricted reports whether the caller is narrowed to a subset of tasks.
@@ -257,19 +266,37 @@ func (sc taskScope) restricted() bool { return !sc.admin }
 // allowsTask reports whether the caller may see data belonging to task id.
 func (sc taskScope) allowsTask(id string) bool { return sc.admin || sc.ids[id] }
 
-// allowsPending reports whether the caller may see an approval row. A nil
-// task_id is a conversation (chat) approval: conversations carry no owner, so —
-// like the chat page itself — these stay visible to every authenticated
-// operator. Task-originated approvals are scoped to the caller's tasks.
-func (sc taskScope) allowsPending(taskID *string) bool {
-	return sc.admin || taskID == nil || sc.ids[*taskID]
+// allowsPending reports whether the caller may see an approval row. A
+// task-originated approval is scoped to the caller's tasks; a chat-originated
+// approval (nil task_id) is scoped to the caller's own conversations. A row with
+// neither is admin-only.
+func (sc taskScope) allowsPending(taskID *string, convID *int64) bool {
+	if sc.admin {
+		return true
+	}
+	if taskID != nil {
+		return sc.ids[*taskID]
+	}
+	return convID != nil && sc.convs[*convID]
 }
 
-// allowsOptionalTask reports whether the caller may see a row tied to taskID,
-// where an empty id means the row has no owning task (chat/system) and stays
-// shared, like chat approvals.
+// convIDList returns the caller's own conversation ids (unordered).
+func (sc taskScope) convIDList() []int64 {
+	out := make([]int64, 0, len(sc.convs))
+	for id := range sc.convs {
+		out = append(out, id)
+	}
+	return out
+}
+
+// allowsOptionalTask reports whether the caller may see a row tied to taskID.
+// An empty id means the row has no owning task (chat / system LLM calls, whose
+// request/response bodies would leak across users), so it is admin-only.
 func (sc taskScope) allowsOptionalTask(taskID string) bool {
-	return sc.admin || taskID == "" || sc.ids[taskID]
+	if sc.admin {
+		return true
+	}
+	return taskID != "" && sc.ids[taskID]
 }
 
 // dbScope projects the request scope onto the db layer for cross-task operator

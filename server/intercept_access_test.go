@@ -56,37 +56,45 @@ func TestApprovalAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create task pending: %v", err)
 	}
-	// A chat (conversation) approval has no task owner and stays shared.
-	chatPID, err := g.m.pg.CreateInterceptPending(0, 0, "", "mainagent", "bash", []byte(`{"command":"ls"}`), "needs review")
+	// A chat approval belongs to a conversation A owns; it is private to A.
+	conv, err := g.m.pg.CreateConversationOwned("mainagent", "chat", nil, false, aName)
+	if err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	t.Cleanup(func() { _ = g.m.pg.DeleteConversation(conv.ID) })
+	chatPID, err := g.m.pg.CreateInterceptPending(0, conv.ID, "", "mainagent", "bash", []byte(`{"command":"ls"}`), "needs review")
 	if err != nil {
 		t.Fatalf("create chat pending: %v", err)
 	}
 	t.Cleanup(func() { _, _ = g.m.pg.Exec(`DELETE FROM intercept_pending WHERE id=$1`, chatPID) })
 
-	// Pending list: A and admin see the task approval; B and the task-less C do
-	// not; everyone sees the shared chat approval.
+	// Pending list: A sees its task approval and its own chat approval; B and the
+	// task/chat-less C see neither; admin sees both.
 	if ids := pendingIDs(t, g, aTok); !listHasID(ids, taskPID) || !listHasID(ids, chatPID) {
 		t.Fatalf("A pending list missing own task (%d) or chat (%d) approval", taskPID, chatPID)
 	}
-	if ids := pendingIDs(t, g, bTok); listHasID(ids, taskPID) || !listHasID(ids, chatPID) {
-		t.Fatalf("B pending list leaked A's task approval or dropped the shared chat approval")
+	if ids := pendingIDs(t, g, bTok); listHasID(ids, taskPID) || listHasID(ids, chatPID) {
+		t.Fatalf("B pending list leaked A's task or chat approval")
 	}
-	if ids := pendingIDs(t, g, cTok); listHasID(ids, taskPID) || !listHasID(ids, chatPID) {
-		t.Fatalf("C (no tasks) pending list leaked A's task approval or dropped the shared chat approval")
+	if ids := pendingIDs(t, g, cTok); listHasID(ids, taskPID) || listHasID(ids, chatPID) {
+		t.Fatalf("C (no tasks/chats) pending list leaked A's task or chat approval")
 	}
 	if ids := pendingIDs(t, g, g.token); !listHasID(ids, taskPID) || !listHasID(ids, chatPID) {
 		t.Fatalf("admin pending list missing task or chat approval")
 	}
 
-	// Get one: B is refused the task approval but may read the shared chat one.
+	// Get one: B is refused both A's task approval and A's chat approval.
 	if code, _ := g.doAs(t, bTok, "GET", "/api/intercept/pending/"+strconv.FormatInt(taskPID, 10), ""); code != 403 {
 		t.Fatalf("B GET A's task approval = %d, want 403", code)
 	}
-	if code, _ := g.doAs(t, bTok, "GET", "/api/intercept/pending/"+strconv.FormatInt(chatPID, 10), ""); code != 200 {
-		t.Fatalf("B GET shared chat approval = %d, want 200", code)
+	if code, _ := g.doAs(t, bTok, "GET", "/api/intercept/pending/"+strconv.FormatInt(chatPID, 10), ""); code != 403 {
+		t.Fatalf("B GET A's chat approval = %d, want 403", code)
 	}
 	if code, _ := g.doAs(t, aTok, "GET", "/api/intercept/pending/"+strconv.FormatInt(taskPID, 10), ""); code != 200 {
 		t.Fatalf("A GET own task approval = %d, want 200", code)
+	}
+	if code, _ := g.doAs(t, aTok, "GET", "/api/intercept/pending/"+strconv.FormatInt(chatPID, 10), ""); code != 200 {
+		t.Fatalf("A GET own chat approval = %d, want 200", code)
 	}
 
 	// Decide: B cannot decide A's task approval and the row stays pending.

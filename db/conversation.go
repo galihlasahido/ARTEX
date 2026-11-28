@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -61,6 +62,9 @@ type Conversation struct {
 	// TargetGate is the per-conversation opt-in of the approval gate for asset
 	// targets (a chat has no task). false (default) = no gate.
 	TargetGate bool `json:"target_gate"`
+	// Owner is the user that opened the chat (bootstrap 'ARTEX' for pre-ownership
+	// or system-created conversations). A chat is private to its owner.
+	Owner string `json:"owner"`
 }
 
 // ConversationPatch updates only the fields whose pointers are non-nil.
@@ -70,12 +74,12 @@ type ConversationPatch struct {
 	TargetGate *bool
 }
 
-const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, target_gate`
+const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, target_gate, COALESCE(owner,'')`
 
 func scanConv(row interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var pinnedAt sql.NullTime
-	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.TargetGate)
+	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.TargetGate, &c.Owner)
 	if pinnedAt.Valid {
 		c.Pinned = true
 		c.PinnedAt = &pinnedAt.Time
@@ -92,6 +96,16 @@ func (d *DB) CreateConversation(agentKey, title string, llmProfileID *int64) (*C
 // CreateConversationGated is CreateConversation with the target-gate opt-in set
 // at creation.
 func (d *DB) CreateConversationGated(agentKey, title string, llmProfileID *int64, targetGate bool) (*Conversation, error) {
+	return d.CreateConversationOwned(agentKey, title, llmProfileID, targetGate, "ARTEX")
+}
+
+// CreateConversationOwned is CreateConversationGated with the owning user set.
+// A chat is private to its owner; server-created conversations (triggers,
+// retests) pass the bootstrap admin.
+func (d *DB) CreateConversationOwned(agentKey, title string, llmProfileID *int64, targetGate bool, owner string) (*Conversation, error) {
+	if strings.TrimSpace(owner) == "" {
+		owner = "ARTEX"
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
@@ -102,8 +116,8 @@ func (d *DB) CreateConversationGated(agentKey, title string, llmProfileID *int64
 	// by this transaction before it takes a profile lock, matching DeleteProfile's
 	// child-row -> profile-row protocol.
 	c, err := scanConv(tx.QueryRow(`
-INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate) VALUES ($1, $2, NULL, $3)
-RETURNING `+convCols, agentKey, title, targetGate))
+INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate, owner) VALUES ($1, $2, NULL, $3, $4)
+RETURNING `+convCols, agentKey, title, targetGate, owner))
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +164,24 @@ func (d *DB) UpdateConversationProfile(id int64, llmProfileID *int64) error {
 
 // ListConversations returns all threads, most-recently-updated first.
 func (d *DB) ListConversations() ([]*Conversation, error) {
-	rows, err := d.Query(`SELECT ` + convCols + ` FROM conversations
-ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DESC, id DESC`)
+	return d.listConversations("")
+}
+
+// ListConversationsForOwner returns the threads owned by one user (a chat is
+// private to its owner). An empty owner returns all (admin).
+func (d *DB) ListConversationsForOwner(owner string) ([]*Conversation, error) {
+	return d.listConversations(owner)
+}
+
+func (d *DB) listConversations(owner string) ([]*Conversation, error) {
+	where := ""
+	args := []any{}
+	if owner != "" {
+		where = ` WHERE lower(owner) = lower($1)`
+		args = append(args, owner)
+	}
+	rows, err := d.Query(`SELECT `+convCols+` FROM conversations`+where+`
+ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DESC, id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +193,28 @@ ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DES
 			return nil, err
 		}
 		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+// ConversationIDsForOwner returns the ids of the conversations a user owns, for
+// scoping chat-originated approvals and LLM records to their owner.
+func (d *DB) ConversationIDsForOwner(owner string) ([]int64, error) {
+	if strings.TrimSpace(owner) == "" {
+		return nil, nil
+	}
+	rows, err := d.Query(`SELECT id FROM conversations WHERE lower(owner) = lower($1)`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }

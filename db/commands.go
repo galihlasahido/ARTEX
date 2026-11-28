@@ -53,16 +53,17 @@ func (sc Scope) taskInList() string {
 }
 
 // recordCondition is the SQL task-scope restriction for a task_id column that
-// may be empty (llm_records). Empty-owner rows stay shared.
+// may be empty (llm_records). Rows with no owning task (chat / system calls,
+// whose bodies would otherwise leak across users) are admin-only, so a restricted
+// caller sees only its own tasks' records.
 func (sc Scope) recordCondition(col string) string {
 	if !sc.Restrict {
 		return ""
 	}
-	empty := "COALESCE(" + col + ",'') = ''"
 	if list := sc.taskInList(); list != "" {
-		return "(" + empty + " OR " + col + " IN (" + list + "))"
+		return col + " IN (" + list + ")"
 	}
-	return empty
+	return "false" // no accessible task → no records
 }
 
 // CommandRecord is a paired tool_use + tool_result from the activity table

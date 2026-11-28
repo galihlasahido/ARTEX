@@ -330,6 +330,7 @@ type InterceptApprovalFilter struct {
 	// These are set by the server from the request, never from user input.
 	Restrict bool
 	TaskIDs  []string
+	ConvIDs  []int64 // the caller's own chat conversation ids (chat approvals)
 }
 
 // UserFilters reports whether any user-facing filter (status / source / actor)
@@ -339,24 +340,36 @@ func (f InterceptApprovalFilter) UserFilters() bool {
 	return f.Status != "" || f.DecisionSource != "" || f.DecidedBy != ""
 }
 
-// restrictCondition returns the SQL task-scope condition for a non-admin caller,
-// or "" when unrestricted. task_id is TEXT but the ids come from the task
-// registry and are numeric, so they are inlined (as db/findings.go does for
-// group ids); any non-numeric id is dropped defensively.
+// restrictCondition returns the SQL scope condition for a non-admin caller, or
+// "" when unrestricted. A row is visible when its task is one the caller can
+// access OR its chat conversation is one it owns. task_id is TEXT but the ids
+// come from the task registry and are numeric, so they are inlined (as
+// db/findings.go does for group ids); any non-numeric id is dropped defensively.
 func (f InterceptApprovalFilter) restrictCondition() string {
 	if !f.Restrict {
 		return ""
 	}
+	var ors []string
 	nums := make([]string, 0, len(f.TaskIDs))
 	for _, id := range f.TaskIDs {
 		if isNumericID(id) {
 			nums = append(nums, "'"+id+"'")
 		}
 	}
-	if len(nums) == 0 {
-		return "ip.task_id IS NULL" // no accessible task → only shared conversation rows
+	if len(nums) > 0 {
+		ors = append(ors, "ip.task_id IN ("+strings.Join(nums, ",")+")")
 	}
-	return "(ip.task_id IS NULL OR ip.task_id IN (" + strings.Join(nums, ",") + "))"
+	if len(f.ConvIDs) > 0 {
+		cids := make([]string, len(f.ConvIDs))
+		for i, id := range f.ConvIDs {
+			cids[i] = fmt.Sprintf("%d", id)
+		}
+		ors = append(ors, "ip.conversation_id IN ("+strings.Join(cids, ",")+")")
+	}
+	if len(ors) == 0 {
+		return "false" // restricted caller with no tasks and no chats sees nothing
+	}
+	return "(" + strings.Join(ors, " OR ") + ")"
 }
 
 // isNumericID reports whether s is a non-empty run of ASCII digits.

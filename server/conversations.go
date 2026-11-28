@@ -57,7 +57,11 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	cs, err := pg.ListConversations()
+	owner := ""
+	if p, ok := identityFrom(r.Context()); ok && !p.admin() {
+		owner = p.username // a 'user' sees only its own chats
+	}
+	cs, err := pg.ListConversationsForOwner(owner)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -117,7 +121,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("Title must be at most %d characters", maxConversationTitleRunes))
 		return
 	}
-	c, err := pg.CreateConversationGated(req.AgentKey, title, req.LLMProfileID, req.TargetGate)
+	c, err := pg.CreateConversationOwned(req.AgentKey, title, req.LLMProfileID, req.TargetGate, requestOwner(r))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -165,11 +169,25 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 		writeErr(w, 500, err.Error())
 		return nil, nil, false
 	}
-	if c == nil {
+	// A 'user' may reach only its own chat; another owner's id is a 404 so it is
+	// not even revealed to exist. This one check gates every /api/conversations/
+	// {id}... route (rename, profile, delete, messages, send, stop, detail,
+	// target-pins, side-questions) since they all resolve through convByID.
+	if c == nil || !s.canAccessConversationOwner(r, c) {
 		writeErr(w, 404, "conversation not found")
 		return nil, nil, false
 	}
 	return pg, c, true
+}
+
+// canAccessConversationOwner reports whether the caller owns (or is admin for)
+// conversation c.
+func (s *Server) canAccessConversationOwner(r *http.Request, c *db.Conversation) bool {
+	p, ok := identityFrom(r.Context())
+	if !ok {
+		return false
+	}
+	return p.admin() || (c.Owner != "" && strings.EqualFold(c.Owner, p.username))
 }
 
 func (s *Server) pgRenameConversation(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +303,20 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 	if len(ids) == 0 || len(ids) > maxConversationDeleteBatch {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("ids must contain 1-%d entries", maxConversationDeleteBatch))
 		return
+	}
+	// A 'user' may delete only its own chats; silently drop ids it does not own.
+	if p, ok := identityFrom(r.Context()); ok && !p.admin() {
+		owned := ids[:0]
+		for _, id := range ids {
+			if s.canAccessConversation(r, id) {
+				owned = append(owned, id)
+			}
+		}
+		ids = owned
+		if len(ids) == 0 {
+			writeJSON(w, 200, map[string]any{"deleted": 0})
+			return
+		}
 	}
 	for _, id := range ids {
 		s.cancelConversation(id)

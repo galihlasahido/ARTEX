@@ -255,7 +255,7 @@ func (s *Server) interceptListPending(w http.ResponseWriter, r *http.Request) {
 	scope := s.requestTaskScope(r) // a 'user' sees only its own / group tasks' approvals (+ shared chat)
 	out := make([]interceptPendingDTO, 0, len(pending))
 	for _, p := range pending {
-		if !scope.allowsPending(p.TaskID) {
+		if !scope.allowsPending(p.TaskID, p.ConversationID) {
 			continue
 		}
 		out = append(out, pendingDTO(p))
@@ -282,7 +282,7 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	if !s.requestTaskScope(r).allowsPending(p.TaskID) {
+	if !s.requestTaskScope(r).allowsPending(p.TaskID, p.ConversationID) {
 		writeErr(w, 403, "you do not have access to this approval")
 		return
 	}
@@ -344,9 +344,10 @@ func (s *Server) interceptHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	scope := s.requestTaskScope(r) // narrow history to the caller's own / group (and shared chat) approvals
+	scope := s.requestTaskScope(r) // narrow history to the caller's own tasks' and chats' approvals
 	filter.Restrict = scope.restricted()
 	filter.TaskIDs = scope.taskIDList()
+	filter.ConvIDs = scope.convIDList()
 	if q.Get("page") == "" && q.Get("size") == "" && !filter.UserFilters() {
 		items, err := pg.ListAllIntercepts(200, filter)
 		if err != nil {
@@ -435,7 +436,7 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "not found")
 			return
 		}
-		if !scope.allowsPending(p.TaskID) {
+		if !scope.allowsPending(p.TaskID, p.ConversationID) {
 			writeErr(w, 403, "you do not have access to this approval")
 			return
 		}
@@ -514,7 +515,7 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 				results = append(results, res)
 				continue
 			}
-			if p == nil || !scope.allowsPending(p.TaskID) {
+			if p == nil || !scope.allowsPending(p.TaskID, p.ConversationID) {
 				res.OK, res.Error = false, "you do not have access to this approval"
 				results = append(results, res)
 				continue
@@ -892,7 +893,7 @@ func (s *Server) interceptDetail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	if !s.requestTaskScope(r).allowsPending(detail.TaskID) {
+	if !s.requestTaskScope(r).allowsPending(detail.TaskID, detail.ConversationID) {
 		writeErr(w, 403, "you do not have access to this approval")
 		return
 	}
@@ -931,7 +932,7 @@ func (s *Server) interceptExecution(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "not found")
 			return
 		}
-		if !scope.allowsPending(p.TaskID) {
+		if !scope.allowsPending(p.TaskID, p.ConversationID) {
 			writeErr(w, 403, "you do not have access to this approval")
 			return
 		}
