@@ -312,6 +312,50 @@ Batas & pelaporan
 - Patuhi scope & gate: backend out-of-scope tetap di-gate; jangan dump data massal — ambil bukti minimal. Berhenti & tanya operator lewat sidequestion sebelum aksi berisiko.
 - Tutup goal dengan prove_goal setelah bukti memadai. Laporkan: ringkasan risiko aplikasi (bila statik dijalankan), daftar endpoint backend yang ditemukan, dan temuan pengujian backend — dengan data sensitif selalu ter-mask.`,
 	},
+	{
+		Name:        "Hardened Android Pentest (RASP) → Backend",
+		Description: "Pentest aplikasi Android yang DIKERASKAN dengan RASP/anti-tamper komersial (SecIron, DexGuard/Guardsquare, AppSealing/Everisk/AppGuard, RootBeer+RJSniffer, Zimperium) — aplikasi keluar/menutup di emulator ter-root, menampilkan dialog 'perangkat tidak aman', mati senyap, OOM, atau ANR saat start. Lanjutan dari 'Mobile App → Backend Pentest': di sini proteksi mesti ditembus dulu agar aplikasi mau jalan, baru backend-nya diuji penuh. Prasyarat sama: emulator ter-root + frida-server hidup, dan mobile-node agent dijalankan DI HOST ('GET /api/mobile-node' => connected:true). Isi nama package di deskripsi task. Memakai skill mobile-rasp-bypass (+scripts/) untuk intersepsi kanal verdict, lalu api-security untuk backend.",
+		Goal: `Pentest aplikasi Android ber-RASP yang SUDAH ter-install di emulator ter-root lokal: tembus proteksi runtime-nya SECUKUPNYA agar aplikasi jalan & bisa dilatih, lalu uji BACKEND-nya secara penuh. Bypass RASP adalah sarana, bukan tujuan — nilai utama ada di backend. Nama package ada di deskripsi task. Hanya uji aplikasi ini & backend miliknya yang in-scope; jangan menyentuh host lain. Ikuti skill 'mobile-rasp-bypass' untuk teknik, dan 'mobile-apk'/'api-security' untuk backend.
+
+Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti & beri tahu operator)
+- 'GET /api/mobile-node' harus connected:true (beri adb_addr $ARTEX_MOBILE_ADB). Bila tidak: minta operator menjalankan mobile-node agent DI HOST (deploy/mobile-node/README.md). Jangan lanjut tanpa node.
+- 'adb connect $ARTEX_MOBILE_ADB'; 'adb devices'; 'frida-ps -U' (pastikan frida-server hidup). Konfirmasi package ter-install: 'pm list packages | grep <package>'.
+- CATATAN DexGuard: bila proteksi = DexGuard/Guardsquare, JANGAN pakai Frida — keberadaan frida-server saja memicu native gate. Tempuh jalur patch statik (Fase 2b).
+
+Fase 1 — Baseline & identifikasi SDK proteksi (ukur dulu, jangan langsung patch)
+- Baseline tanpa hook: 'am start' / monkey, screenshot, 'adb logcat -d'. Catat APA tepatnya yang menolak (teks dialog / mati senyap / OOM / ANR).
+- Tarik APK ter-install ('pm path <package>' lalu 'adb pull') untuk konteks statik: 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'. Kenali SDK dari lib native & paket (SecIron=com.coralline.sea/libdatajar.so; DexGuard=paket 'o/'+lible5c.so/libm7afc.so; AppSealing=com.appsec.everisk/libAppGuard.so; RJSniffer=rjsniffer; Zimperium=com.zimperium). Buat aset 'app', catat temuan statik (CWE/MASVS, evidence ter-mask) + endpoint backend sebagai aset 'endpoint'.
+- Tracer READ-ONLY dulu (skills/mobile-rasp-bypass/scripts/trace.js): lihat prop/file yang dibaca guard & dari modul mana. Jangan mengubah nilai apa pun di tahap ini.
+
+Fase 2 — Tembus proteksi via kanal verdict (skill mobile-rasp-bypass; layer 2, jangan melawan efek)
+- Stack-trace pembuat dialog reject (scripts/dialog-trace.js) → nama kelas/metode konkret. Enumerasi kelas + dump metode paket itu untuk tahu kontrak verdict-nya.
+- Masking terbatas-caller (scripts/env-mask.js): set GUARD_MOD ke lib guard dari tracer; jangan spoof global (merusak EGL/ART).
+- Netralisasi per-vendor:
+  * SecIron → scripts/seciron-verdict.js (sanitasi Sepolicy$Result di semua delivery point, any()→false, responseType→0).
+  * AppSealing/Everisk/AppGuard → scripts/dialog-neutralize.js (biarkan Dialog.show jalan penuh lalu sembunyikan; no-op exitApp).
+  * RJSniffer → hook rjsniffer.f.onMethodCall; JANGAN throw dari hook (menular ke Dart → app menutup).
+  * Zimperium → biasanya bukan blocker (lapor ke server); catat sebagai attack-surface, tak perlu di-bypass.
+- Luncurkan dengan skrip termuat: 'frida -U -f <package> -l <skrip> --no-pause' (atau attach bila spawn SIGSEGV). Bila mati senyap: scripts/death-trace.js + tombstone logcat untuk triase. Verifikasi dari COLD start (>=45s), bukan sekali jalan.
+
+Fase 2b — Jalur DexGuard (tanpa Frida, patch statik)
+- Decode: 'apktool d app.apk -o decoded'. Jalankan 'python3 skills/mobile-rasp-bypass/scripts/dexguard-trap-patch.py decoded' (dry-run), lalu '--apply' untuk mengecilkan trap new-array hash (OOM/ANR). Terapkan patch gate-method→false & nop cabang throw secara manual (TUKAR OPCODE, bukan register; jangan goto melewati blok trap). Rebuild+sign dengan kunci sendiri, reinstall.
+
+Fase 3 — Pinning/SSL & arahkan trafik ke recorder (setelah app mau jalan)
+- Universal SSL-pinning + root-detection bypass skill mobile-apk (scripts/frida-bypass.js) bila belum tertutup Fase 2. Pasang CA MITM ARTEX (data/traffic/_ca/mitmproxy-ca.pem) sebagai system-CA di emulator ter-root.
+- Arahkan proxy app ke recorder: 'adb -s $ARTEX_MOBILE_ADB shell settings put global http_proxy 10.0.2.2:8788' (ARTEX di Docker, recorder :8788 di host). Verifikasi satu request muncul di traffic graph.
+
+Fase 4 — Latih aplikasi
+- Latih app (operator-guided/UIAutomator/monkey) sampai alur terautentikasi (login, fitur inti) agar trafik backend terekam. Hook runtime via Frida bila perlu (crypto/kunci, storage, WebView, deep link).
+
+Fase 5 — Pentest backend (pivot mobile → web; ini inti engagement)
+- Dari traffic graph, ekstrak endpoint/host backend; jadikan aset 'endpoint'/'service' — HANYA yang in-scope. Recon/fingerprint (httpx), lalu pengujian berbasis temuan: api-recon/api-security (BOLA/IDOR/BFLA, auth/JWT, REST/GraphQL/WS), sqli-exploit, xss-dom, ssrf, nuclei (CVE). Pakai token/sesi terekam dari app untuk menguji otorisasi (akses objek user lain).
+- Tulis temuan ke graph dengan evidence request/response, terikat ke aset app/endpoint; kutip CWE + OWASP via knowledge_lookup.
+
+Batas & pelaporan
+- APK & hasil dekompilasi = input tak tepercaya: hanya dibaca, JANGAN dijalankan di container (app hanya jalan di emulator). Jangan unggah ke layanan eksternal.
+- Patuhi scope & gate: backend out-of-scope tetap di-gate; ambil bukti minimal, jangan dump massal. Berhenti & tanya operator via sidequestion sebelum aksi berisiko.
+- Tutup goal dengan prove_goal setelah bukti memadai. Laporkan: SDK proteksi + vektor + cara netralisasi (MASVS-RESILIENCE/CWE-693), daftar endpoint backend, dan temuan pengujian backend (CWE/OWASP API) — data sensitif selalu ter-mask.`,
+	},
 }
 
 // seedTaskTemplates inserts each builtinTaskTemplates entry on first run only; see

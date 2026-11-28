@@ -18,14 +18,18 @@ Everisk, RootBeer/RJSniffer and Zimperium across four banking apps.
    only on **your own** instrumented emulator/device. Treat the APK and its
    decompiled code as untrusted input — read it, never execute it in the ARTEX
    container; app code runs only on the isolated emulator (see `mobile-apk`).
-2. **Stop at the protection boundary**: the objective is a **running app for
-   analysis** (reach login), NOT authentication bypass, NOT device-binding
-   forgery, NOT impersonating an account owner, NOT touching customer data.
-   Passing a RASP gate does not mean the app is insecure — the real controls
-   (device binding, risk scoring, step-up auth) live on the server.
-3. **Findings are resilience findings**: map results to **OWASP MASVS-RESILIENCE**
-   (anti-tamper / anti-reversing) and the relevant CWE (e.g. CWE-693 Protection
-   Mechanism Failure); evidence stays masked.
+2. **The bypass is a means, not the end**: getting the app to run on an
+   instrumented device is the *enabler* — the engagement continues through the
+   app into the **backend it talks to**, which is tested in full (authz/BOLA,
+   session, JWT, server-side validation) like any in-scope web target, via
+   ARTEX's recorder. Everything you reach must be in the task scope; stay on the
+   app and its own backend, never pivot to unrelated hosts. Take minimal
+   evidence — never mass-dump data — and keep it masked.
+3. **Map findings both ways**: the defeated RASP/anti-tamper is a resilience
+   finding (**OWASP MASVS-RESILIENCE**, CWE-693 Protection Mechanism Failure);
+   the backend issues the running app unlocks map to the usual **api-security**
+   classes (CWE + OWASP API Top 10) with request/response evidence from the
+   recorder.
 4. **Third-party code**: any Frida gadget / unpacker / patcher you did not write
    goes through `third-party-code-review` first.
 5. **No distribution**: bypass scripts and teardown notes for a client's app are
@@ -173,12 +177,22 @@ transport) proceeds per `mobile-apk`/`api-security`, through ARTEX's recorder.
 - [ ] Verdict channel (layer 2) identified via stack trace + class/method dump.
 - [ ] Neutralization does not fight (sanitize verdict / hide dialog), not guesswork.
 - [ ] Cold-start verified ≥45 s; not riding stale state.
-- [ ] Objective is a running app for analysis — no auth bypass, no customer data.
-- [ ] Findings mapped to MASVS-RESILIENCE + CWE, evidence masked, not distributed.
+- [ ] App runs and is trained to authenticated flows; backend traffic captured.
+- [ ] Backend tested in full (authz/session/JWT/validation), findings bound to assets.
+- [ ] Everything stayed in task scope; minimal masked evidence; not distributed.
+
+## Then: pentest the backend
+
+Defeating RASP only buys you a running, trainable app. The assessment's value is
+downstream: train the app to reach authenticated flows, capture its backend
+traffic through the ARTEX recorder, and test that backend in full — authz/BOLA,
+session, JWT, server-side validation, injection — per the `api-security` /
+`mobile-apk` backend phases. The RASP write-up is one finding; the backend
+findings are usually the engagement.
 
 ## What this is not
 
-- Not an authentication / device-binding bypass, and not a judgement that the
-  app is insecure — RASP is one control; the server holds the rest.
 - Not a place to run the app or untrusted scripts in the ARTEX container — all
   instrumentation runs on the isolated emulator/device (see `mobile-apk` phase 2).
+- Not a licence to leave scope: everything you touch — app, backend, infra — is
+  bound by the task scope and ARTEX's target gate.
