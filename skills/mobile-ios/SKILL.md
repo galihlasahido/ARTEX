@@ -37,25 +37,39 @@ The app becomes an `app` asset keyed by its `CFBundleIdentifier`.
 
 ## Phase 1 — Static analysis (always; offline)
 
-Work from `ipa/Payload/<App>.app/`:
+Run the bundled scanner first; it is stdlib-only (unzips the IPA, reads
+Info.plist + entitlements, parses the Mach-O header, extracts strings) and
+degrades gracefully:
 
-1. **Info.plist**: `plutil -convert xml1 -o - Info.plist` (or `rea`'s plist
-   inspector). Record `CFBundleIdentifier`/version, URL schemes
-   (`CFBundleURLTypes` → deep-link surface), **ATS** (`NSAppTransportSecurity`:
-   `NSAllowsArbitraryLoads`, per-domain exceptions = cleartext/weak-TLS risk),
-   background modes, and privacy-usage strings.
-2. **Entitlements / code signing**: `codesign -d --entitlements :- <App>.app`
-   (or read the embedded.mobileprovision) — keychain-access-groups, app groups,
-   associated domains, `get-task-allow` (debuggable), wildcard entitlements.
-3. **Mach-O protections** via `rea` (open the main binary): PIE/ASLR, stack
-   canaries, ARC, encryption flag (`cryptid`), and whether it's a thin/fat
-   binary. Extract strings, hardcoded URLs/IPs, and embedded secrets.
-4. **Objective-C / Swift metadata** via `rea`: classes, protocols, selectors,
-   and Swift demangled types — map the attack surface (auth, crypto, storage,
-   networking classes).
-5. **Resources & frameworks**: embedded `.framework`/dylibs (3rd-party SDK
-   inventory + known-vuln versions), bundled certs/plists, and local storage
-   schemas.
+```sh
+python3 skills/mobile-ios/scripts/ipascan.py --ipa uploads/<app>.ipa --out ipascan.json
+```
+
+The JSON has `app` (bundle_id, version, executable), `findings` (each with
+`id`, `title`, `severity`, `cwe`, `masvs`, `file`, `line`, masked `evidence`),
+`endpoints` (URLs found in the app), `frameworks`, and `meta.tools`/`counts`.
+Then:
+
+1. Create/confirm the `app` asset from `app.bundle_id`.
+2. For each finding, write a `finding` node bound to the app asset; cite the
+   `cwe`/`masvs` with `knowledge_lookup` and keep the masked evidence + `file:line`.
+3. Emit every `endpoints` entry as an `endpoint` asset — the app's backend.
+4. If `meta.truncated` is set (FairPlay-encrypted binary), note that deep
+   Mach-O/code coverage is limited until a decrypted dump is available; do not
+   claim a clean binary for a pass that could not read it.
+
+The scanner covers: ATS (`NSAllowsArbitraryLoads`/exception domains), URL
+schemes, file sharing, `get-task-allow`, Mach-O PIE/encryption/canary, weak
+crypto (CC_MD5/DES/ECB), trust-all TLS, WebView file-access/JS-eval, sensitive
+logging, SQL concatenation, pasteboard, and hardcoded secrets.
+
+Then go deeper with **`rea`** where it matters:
+- **Mach-O / Objective-C / Swift metadata**: open the main binary in `rea` for
+  classes, protocols, selectors, demangled Swift types, and xrefs — map the
+  auth/crypto/storage/networking surface the string scan cannot.
+- **Entitlements / signing** detail: `codesign -d --entitlements :- <App>.app`
+  when available (associated domains, app groups, wildcard entitlements).
+- **Frameworks**: cross-check `frameworks` against known-vulnerable SDK versions.
 
 Static issue classes (MASVS-aligned): ATS disabled/weak, cleartext endpoints,
 trust-all TLS / custom pinning gaps, weak crypto (ECB/DES/MD5/SHA-1/static

@@ -262,7 +262,7 @@ Fase 0 — Temukan IPA
 - IPA diunggah lewat "Upload files". Temukan dengan 'ls uploads/*.ipa' atau 'find . -name "*.ipa"'. Sebuah .ipa adalah zip: 'unzip -o uploads/<app>.ipa -d ipa/' → aplikasi ada di 'ipa/Payload/<App>.app'.
 
 Fase 1 — Analisis statis (gunakan skill mobile-ios)
-- Ikuti skill mobile-ios: baca Info.plist (ATS/NSAllowsArbitraryLoads, URL schemes, privacy), entitlements (codesign -d --entitlements), dan analisis binari Mach-O via skill rea (PIE/canary/ARC, cryptid, strings, secret, kelas ObjC/Swift).
+- Jalankan scanner: 'python3 skills/mobile-ios/scripts/ipascan.py --ipa uploads/<app>.ipa --out ipascan.json' (Info.plist/ATS/URL-scheme/file-sharing, entitlements/get-task-allow, Mach-O PIE/cryptid/canary, crypto lemah, TLS trust-all, WebView, secret ter-mask, endpoint). Lalu perdalam dengan skill rea untuk Mach-O/ObjC/Swift (kelas, selector, xref) yang tak tertangkap string-scan.
 - Buat/pastikan aset 'app' dari CFBundleIdentifier. Untuk setiap finding: tulis node finding terikat ke aset app, kutip CWE & MASVS (knowledge_lookup), simpan evidence ter-mask + file:line. Jangan pernah menulis secret mentah.
 - Catatan: IPA dari App Store ter-enkripsi FairPlay — analisis Mach-O penuh butuh binari ter-dekripsi (dump dari perangkat jailbreak). Plist/entitlements/resource tetap terbaca tanpa dekripsi; bila binari ter-enkripsi dan tak ada perangkat, catat keterbatasannya (jangan klaim bersih).
 - Emit URL/IP yang ditemukan sebagai aset 'endpoint' — backend aplikasi.
