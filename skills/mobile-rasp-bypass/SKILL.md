@@ -140,6 +140,24 @@ fool is SecIron's **SELinux caller-context** validation (`pidContextMatch`,
   failed). Check `dumpsys activity activities | grep mResumedActivity`.
 - **Don't enable Magisk DenyList for the target** — it blocks frida-agent.
 
+## Bundled helpers (`scripts/`)
+
+Reusable starting points — generic, with a `CONFIG` block to set your target's
+module/package names. See `scripts/README.md` for the order of use.
+
+- `trace.js` — read-only prop/file tracer (step 2, always first).
+- `dialog-trace.js` — stack-trace the reject dialog's creator (step 6).
+- `death-trace.js` — hook every exit/signal path; pair with the logcat tombstone.
+- `env-mask.js` — caller-limited prop/Build/`/proc` masking (step 4).
+- `seciron-verdict.js` — SecIron `Sepolicy$Result` sanitize (step 9).
+- `dialog-neutralize.js` — AppSealing/Everisk show-then-hide + exit no-op (step 9).
+- `dexguard-trap-patch.py` — static smali shrink of the hash-sized `new-array`
+  OOM/ANR trap (DexGuard, no Frida); dry-run by default, `--apply` to write.
+
+These run on the emulator/host, never in the ARTEX container. Class/method names
+are build-specific and drift on app updates — the methodology above is what
+carries over; the scripts just save re-typing the idioms.
+
 ## Record the finding
 
 Create/confirm the `app` asset; bind findings to it. For a cleared RASP, record:
