@@ -232,6 +232,11 @@ var adminPatterns = map[string]bool{
 	// interceptor, so it is Interception Rules state, not a per-request decision.
 	"POST /api/intercept/pending/{id}/always-allow": true,
 	"PUT /api/target-gate/exemptions":               true,
+	// Company re-attribution rebuilds scope-derived asset ownership across EVERY
+	// company at once — it is global maintenance, not a per-company edit, so only
+	// an admin may trigger it.
+	"POST /api/companies/reattribute": true,
+
 	// Asset interception (System > Asset Interception).
 	"POST /api/asset-intercept/rules":             true,
 	"PUT /api/asset-intercept/rules/{id}":         true,

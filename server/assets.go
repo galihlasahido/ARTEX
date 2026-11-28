@@ -184,6 +184,12 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid id")
 		return
 	}
+	// A 'user' may read only its own / group companies; 404 (not 403) so an id it
+	// does not own is indistinguishable from a missing one.
+	if !s.canAccessCompany(r, id) {
+		writeErr(w, 404, "company not found")
+		return
+	}
 	c, err := cs.GetCompany(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -214,6 +220,10 @@ func (s *Server) addCompanyScope(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "invalid company id")
+		return
+	}
+	if !s.canAccessCompany(r, id) {
+		writeErr(w, 404, "company not found")
 		return
 	}
 	var req struct {
@@ -280,6 +290,10 @@ func (s *Server) deleteCompany(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "invalid id")
+		return
+	}
+	if !s.canAccessCompany(r, id) {
+		writeErr(w, 404, "company not found")
 		return
 	}
 	var req struct {
