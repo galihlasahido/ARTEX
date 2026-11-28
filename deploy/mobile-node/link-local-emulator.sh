@@ -18,10 +18,16 @@
 #   AVD=<avd name>                ./link-local-emulator.sh     # pick the emulator by AVD name
 #   ARTEX_NODE_TOKEN=<raw token>  ./link-local-emulator.sh
 #   ARTEX_ADMIN_TOKEN=<admin JWT> ./link-local-emulator.sh      # mints the token
+#   # remote ARTEX + local emulator: forward the recorder and set the proxy too:
+#   ARTEX_URL=https://server AVD=myavd ARTEX_NODE_TOKEN=... \
+#     RECORDER_SSH=user@server SET_PROXY=1 ./link-local-emulator.sh
 #   # options (env): AVD (resolve/start an emulator by its AVD name — overrides
 #   #                ADBD), START_AVD=1 (start the AVD if it is not running),
 #   #                ARTEX_URL (default http://127.0.0.1:8787), ADBD (default
-#   #                127.0.0.1:5555), START_FRIDA=1, INSECURE_TLS=1
+#   #                127.0.0.1:5555), START_FRIDA=1, INSECURE_TLS=1,
+#   #                RECORDER_SSH=user@host (SSH-forward the server's :8788 here),
+#   #                SET_PROXY=1 (point the emulator proxy at PROXY_ADDR, default
+#   #                10.0.2.2:8788 = this host), PROXY_ADDR=host:port
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."  # repo root (deploy/mobile-node/ -> ..)
@@ -114,15 +120,50 @@ if [ -z "$NODE_TOKEN" ]; then
 fi
 
 # --- derive the WebSocket URL from ARTEX_URL -----------------------------------
-tls_flag=()
+tls_flag=""
 case "$ARTEX_URL" in
   https://*) ws="wss://${ARTEX_URL#https://}/api/mobile-node/connect"
-             [ "${INSECURE_TLS:-0}" = "1" ] && tls_flag=(-insecure) ;;
+             [ "${INSECURE_TLS:-0}" = "1" ] && tls_flag="-insecure" ;;
   http://*)  ws="ws://${ARTEX_URL#http://}/api/mobile-node/connect" ;;
   *)         die "ARTEX_URL must start with http:// or https:// (got: $ARTEX_URL)" ;;
 esac
 
+# --- optional: tunnel ARTEX's recorder (:8788) + point the emulator at it ------
+# The adb/control path rides the dial-out WebSocket above; the TRAFFIC path is
+# separate. When ARTEX runs on a remote server its recorder :8788 is loopback-
+# only there, so the emulator cannot reach it. RECORDER_SSH (e.g. user@server)
+# SSH-forwards this host's :8788 to the server's recorder; the emulator then
+# proxies to 10.0.2.2:8788 (host) -> tunnel -> server recorder. For a LOCAL
+# ARTEX no tunnel is needed (compose already publishes :8788 on the host) — just
+# SET_PROXY=1. Both are cleaned up on exit.
+ssh_pid=""
+cleanup() {
+  [ -n "$ssh_pid" ] && kill "$ssh_pid" 2>/dev/null
+  if [ "${SET_PROXY:-0}" = "1" ]; then
+    adb -s "$ADBD" shell settings put global http_proxy :0 >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+trap cleanup EXIT INT TERM
+
+if [ -n "${RECORDER_SSH:-}" ]; then
+  log "SSH-forwarding recorder :8788 from this host to $RECORDER_SSH ..."
+  ssh -N -o ExitOnForwardFailure=yes -o ConnectTimeout=10 -L 8788:127.0.0.1:8788 "$RECORDER_SSH" &
+  ssh_pid=$!
+  sleep 2
+  kill -0 "$ssh_pid" 2>/dev/null || die "recorder SSH-forward failed (use key auth + a known host for $RECORDER_SSH)"
+  log "recorder reachable on this host at 127.0.0.1:8788 (via $RECORDER_SSH)"
+fi
+
+if [ "${SET_PROXY:-0}" = "1" ]; then
+  proxy="${PROXY_ADDR:-10.0.2.2:8788}"
+  log "pointing emulator proxy -> $proxy (CA trust is still a manual step; see the skill)"
+  adb -s "$ADBD" shell settings put global http_proxy "$proxy" >/dev/null 2>&1 \
+    || log "WARN: could not set the emulator proxy"
+fi
+
 log "linking emulator $ADBD  ->  ARTEX ($ws)"
 log "verify from another shell:  curl -s $ARTEX_URL/api/mobile-node"
 log "press Ctrl-C to unlink. starting agent ..."
-exec go run ./cmd/mobile-node-agent -url "$ws" -token "$NODE_TOKEN" -adbd "$ADBD" "${tls_flag[@]}"
+# shellcheck disable=SC2086  # tls_flag is empty or a single flag, word-split on purpose
+go run ./cmd/mobile-node-agent -url "$ws" -token "$NODE_TOKEN" -adbd "$ADBD" $tls_flag
