@@ -31,6 +31,13 @@ const (
 	// ARTEX admin password.
 	mobileNodeTokenKey      = "mobile_node.token_hash"
 	mobileNodeDefaultListen = "127.0.0.1:15555"
+
+	// mobileADBEnv is exported into the environment of every agent tool process
+	// (the Bash shim inherits os.Environ, see execpriv_unix.go) while a node is
+	// connected, so a worker's `adb connect $ARTEX_MOBILE_ADB` resolves to the
+	// tunneled adbd without first calling GET /api/mobile-node. Set on connect,
+	// cleared on disconnect/orphan.
+	mobileADBEnv = "ARTEX_MOBILE_ADB"
 )
 
 var mobileNodeUpgrader = websocket.Upgrader{
@@ -151,13 +158,24 @@ func (h *mobileNodeHub) set(sess *mobiletun.Session, ln net.Listener, remote str
 	if oldLn != nil {
 		_ = oldLn.Close()
 	}
+	// Publish (or, on an orphan via set(nil,nil,""), withdraw) the adb address so
+	// agent tool processes inherit $ARTEX_MOBILE_ADB.
+	if ln != nil {
+		_ = os.Setenv(mobileADBEnv, ln.Addr().String())
+	} else {
+		_ = os.Unsetenv(mobileADBEnv)
+	}
 }
 
 func (h *mobileNodeHub) clear(sess *mobiletun.Session) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.sess == sess {
+	cleared := h.sess == sess
+	if cleared {
 		h.sess, h.ln, h.remote = nil, nil, ""
+	}
+	h.mu.Unlock()
+	if cleared {
+		_ = os.Unsetenv(mobileADBEnv)
 	}
 }
 

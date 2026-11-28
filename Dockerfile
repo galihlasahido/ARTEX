@@ -258,8 +258,9 @@ RUN set -eux; \
 # DEX to Java for the pattern pass and is fetched from its pinned GitHub release
 # (arch-independent Java, so one checksum for amd64 and arm64), verified against
 # the digest below rather than a fetched checksum file (same policy as the tools
-# stage). The dynamic instrumentation stack (frida-tools, objection) is added with
-# the emulator connector in phase 2; it targets an EXTERNAL rooted emulator.
+# stage). The dynamic instrumentation stack (frida-tools, objection) follows in
+# its own layer below; it targets an EXTERNAL rooted emulator over the mobile-node
+# adb bridge, never anything in this container.
 ARG JADX_VERSION=1.5.0
 ARG JADX_SHA256=c5a713fa4800cbb9e6df85ced1bef95ba329040c95cb87d54465f108483e4ef9
 RUN set -eux; \
@@ -273,6 +274,25 @@ RUN set -eux; \
     mkdir -p /opt/jadx; unzip -q /tmp/jadx.zip -d /opt/jadx; rm -f /tmp/jadx.zip; \
     ln -s /opt/jadx/bin/jadx /usr/local/bin/jadx; \
     apktool --version; aapt version; apksigner --version; adb --version; jadx --version
+
+# Dynamic instrumentation (skills/mobile-apk phase 2, skills/mobile-rasp-bypass):
+# the frida CLIENT runs here and reaches frida-server on the EXTERNAL emulator via
+# the mobile-node adb bridge (frida -U). The client's version MUST match the
+# emulator's frida-server or it fails with "unable to communicate with remote
+# frida-server" — override with --build-arg FRIDA_VERSION=<your server version>.
+# frida ships manylinux wheels (no compiler needed); objection is best-effort
+# since it may pin an older frida (frida -U + the skills' own scripts are the
+# primary path and do not need it). Isolated venv, like the tools above.
+ARG FRIDA_VERSION=17.27.4
+RUN set -eux; \
+    python -m venv /opt/frida; \
+    /opt/frida/bin/pip install --no-cache-dir "frida==${FRIDA_VERSION}" frida-tools; \
+    for b in frida frida-ps frida-trace frida-ls-devices frida-kill; do \
+      ln -sf "/opt/frida/bin/$b" "/usr/local/bin/$b"; done; \
+    ( /opt/frida/bin/pip install --no-cache-dir objection "frida==${FRIDA_VERSION}" \
+      && ln -sf /opt/frida/bin/objection /usr/local/bin/objection ) \
+      || echo "WARN: objection install skipped (pins a different frida); use 'frida -U' + the skill scripts"; \
+    frida --version
 
 
 # Infrastructure assessment tooling (skills: cloud-audit, ad-internal,

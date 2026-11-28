@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -152,5 +153,36 @@ func TestMobileNodeTunnel(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("tunnel echo = %q, want %q", got, want)
+	}
+}
+
+// TestMobileNodeHubExportsADBEnv checks that a connected node publishes its adb
+// address into $ARTEX_MOBILE_ADB (so a worker's `adb connect $ARTEX_MOBILE_ADB`
+// resolves) and withdraws it on disconnect.
+func TestMobileNodeHubExportsADBEnv(t *testing.T) {
+	t.Cleanup(func() { _ = os.Unsetenv(mobileADBEnv) })
+	_ = os.Unsetenv(mobileADBEnv)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	h := &mobileNodeHub{}
+	h.set(nil, ln, "10.0.0.9")
+	if got := os.Getenv(mobileADBEnv); got != ln.Addr().String() {
+		t.Fatalf("%s = %q after set, want %q", mobileADBEnv, got, ln.Addr().String())
+	}
+	h.clear(nil)
+	if got, ok := os.LookupEnv(mobileADBEnv); ok {
+		t.Fatalf("%s still set (%q) after clear, want unset", mobileADBEnv, got)
+	}
+
+	// An orphan via set(nil,nil,"") (token rotation) also withdraws it.
+	h.set(nil, ln, "10.0.0.9")
+	h.set(nil, nil, "")
+	if _, ok := os.LookupEnv(mobileADBEnv); ok {
+		t.Fatalf("%s still set after orphan, want unset", mobileADBEnv)
 	}
 }
