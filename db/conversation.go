@@ -179,6 +179,17 @@ func (d *DB) GetConversation(id int64) (*Conversation, error) {
 	return &c, nil
 }
 
+// ConversationOwner returns a conversation's owner (the user that created the
+// chat), or "" when the conversation does not exist.
+func (d *DB) ConversationOwner(id int64) (string, error) {
+	var owner string
+	err := d.QueryRow(`SELECT COALESCE(owner,'') FROM conversations WHERE id=$1`, id).Scan(&owner)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return owner, err
+}
+
 // UpdateConversation applies a partial title/pin/target-gate mutation and returns the updated
 // row. Pinning an already-pinned conversation preserves its original pin order.
 func (d *DB) UpdateConversation(id int64, patch ConversationPatch) (*Conversation, error) {

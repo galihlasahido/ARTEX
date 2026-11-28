@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,7 +28,7 @@ const (
 // wsResolveConfined maps a user-supplied relative path to a canonicalized path
 // inside the work dir, resolving symlinks in every component and rejecting any
 // traversal, broken symlink, symlink loop, or target that escapes s.m.dir.
-func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
+func (s *Server) wsResolveConfined(r *http.Request, rel string, forList bool) (confinedPath, bool) {
 	cp, err := resolveWithinRoot(s.m.dir, rel, true)
 	if err != nil {
 		return confinedPath{}, false
@@ -35,7 +36,105 @@ func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
 	if workspacePathDenied(cp.realRoot, cp.realPath) {
 		return confinedPath{}, false
 	}
+	if !s.wsAllowed(r, rel, forList) {
+		return confinedPath{}, false
+	}
 	return cp, true
+}
+
+// wsPathClass classifies a workspace-relative path for per-user access. The work
+// dir intermingles every user's task and chat artifacts; this maps a path back
+// to the entity that owns it. kind is one of: "task"/"exp"/"session" (a
+// per-entity subtree keyed by id), "container" (a shared parent dir that only
+// holds per-entity subtrees — listable, then filtered), or "deny" (not
+// attributable to a user: drafts, evidence, delete staging, traffic, root files).
+func wsPathClass(rel string) (kind, id string) {
+	rel = strings.Trim(filepath.ToSlash(rel), "/")
+	if rel == "" || rel == "." {
+		return "container", ""
+	}
+	segs := strings.Split(rel, "/")
+	switch segs[0] {
+	case "tasks":
+		if len(segs) == 1 {
+			return "container", ""
+		}
+		return "task", segs[1]
+	case "archives":
+		if len(segs) == 1 || (segs[1] == "tasks" && len(segs) == 2) {
+			return "container", ""
+		}
+		if segs[1] == "tasks" {
+			return "task", segs[2]
+		}
+		return "deny", ""
+	case "spill":
+		if len(segs) == 1 {
+			return "container", ""
+		}
+		switch segs[1] {
+		case "tasks":
+			if len(segs) == 2 {
+				return "container", ""
+			}
+			return "task", segs[2]
+		case "sessions":
+			if len(segs) == 2 {
+				return "container", ""
+			}
+			return "session", segs[2]
+		}
+		return "deny", ""
+	case "sessions":
+		if len(segs) == 1 {
+			return "container", ""
+		}
+		return "session", segs[1]
+	case "transcripts":
+		if len(segs) == 1 {
+			return "container", ""
+		}
+		// exp<explorationID>-... (a .jsonl file or a sidechain dir)
+		if name := segs[1]; strings.HasPrefix(name, "exp") {
+			rest := name[3:]
+			i := 0
+			for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+				i++
+			}
+			if i > 0 {
+				return "exp", rest[:i]
+			}
+		}
+		return "deny", ""
+	default:
+		return "deny", "" // drafts/, evidence/, traffic/, .delete-staging/, root files
+	}
+}
+
+// wsAllowed reports whether the caller may act on a workspace path. Admin and the
+// ARTEX bootstrap reach everything. A 'user' reaches only the subtrees of tasks
+// it can access, their explorations' transcripts, and its own chat sessions; a
+// shared container is reachable only for listing (its entries are then filtered).
+func (s *Server) wsAllowed(r *http.Request, rel string, forList bool) bool {
+	scope := s.requestTaskScope(r)
+	if scope.admin {
+		return true
+	}
+	kind, id := wsPathClass(rel)
+	switch kind {
+	case "task":
+		return scope.allowsTask(id)
+	case "exp":
+		n, _ := strconv.ParseInt(id, 10, 64)
+		return scope.exps[n]
+	case "session":
+		n, _ := strconv.ParseInt(id, 10, 64)
+		return s.canAccessConversation(r, n)
+	case "container":
+		return forList // only a listing descends a container; its entries are filtered
+	default:
+		return false
+	}
 }
 
 // workspaceDeniedPrefixes are platform-internal subtrees under the data dir
@@ -115,7 +214,7 @@ type wsEntry struct {
 
 // GET /api/workspace/list?path=<rel>
 func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	cp, ok := s.wsResolveConfined(r, r.URL.Query().Get("path"), true)
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -141,9 +240,15 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
+		entryRel := s.wsRel(filepath.Join(abs, e.Name()))
+		// A 'user' sees only entries it may reach (its tasks / explorations /
+		// chat sessions, or a shared container to descend further).
+		if !s.wsAllowed(r, entryRel, true) {
+			continue
+		}
 		out = append(out, wsEntry{
 			Name:  e.Name(),
-			Path:  s.wsRel(filepath.Join(abs, e.Name())),
+			Path:  entryRel,
 			Dir:   e.IsDir(),
 			Size:  info.Size(),
 			MTime: info.ModTime().UnixMilli(),
@@ -162,7 +267,7 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 // GET /api/workspace/read?path=<rel> — inline text for view/edit. Binary or oversize
 // files return {binary:true}/{too_large:true} with no content (use download instead).
 func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	cp, ok := s.wsResolveConfined(r, r.URL.Query().Get("path"), false)
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -203,7 +308,7 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	cp, ok := s.wsResolveConfined(req.Path)
+	cp, ok := s.wsResolveConfined(r, req.Path, false)
 	if !ok || cp.realPath == cp.realRoot {
 		writeErr(w, 400, "invalid path")
 		return
@@ -233,7 +338,7 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	cp, ok := s.wsResolveConfined(req.Path)
+	cp, ok := s.wsResolveConfined(r, req.Path, false)
 	if !ok || cp.realPath == cp.realRoot {
 		writeErr(w, 400, "invalid path")
 		return
@@ -249,7 +354,7 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 // DELETE /api/workspace/delete?path=<rel> — removes a file or a directory tree
 // (confined to the work dir; the root itself can't be deleted).
 func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	cp, ok := s.wsResolveConfined(r, r.URL.Query().Get("path"), false)
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -277,7 +382,7 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/workspace/download?path=<rel> — stream a file as an attachment.
 func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
-	cp, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	cp, ok := s.wsResolveConfined(r, r.URL.Query().Get("path"), false)
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -296,7 +401,7 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/workspace/upload?path=<dir> — multipart form field "file" (one or more).
 func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
-	dir, ok := s.wsResolveConfined(r.URL.Query().Get("path"))
+	dir, ok := s.wsResolveConfined(r, r.URL.Query().Get("path"), false)
 	if !ok {
 		writeErr(w, 400, "invalid path")
 		return
@@ -326,7 +431,7 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		if dirRel != "" {
 			destRel = dirRel + "/" + name
 		}
-		dest, okd := s.wsResolveConfined(destRel)
+		dest, okd := s.wsResolveConfined(r, destRel, false)
 		if !okd || dest.realPath == dest.realRoot {
 			writeErr(w, 400, "invalid path")
 			return

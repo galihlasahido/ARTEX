@@ -21,6 +21,7 @@ func TestWorkspaceDeniesPlatformPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{m: &Manager{dir: dir}}
+	req := withAdmin(httptest.NewRequest("GET", "/", nil))
 
 	for _, rel := range []string{
 		"traffic/_ca",
@@ -31,20 +32,20 @@ func TestWorkspaceDeniesPlatformPaths(t *testing.T) {
 		"traffic/_ca.",
 		"traffic/_ca./mitmproxy-ca.pem",
 	} {
-		if _, ok := s.wsResolveConfined(rel); ok {
+		if _, ok := s.wsResolveConfined(req, rel, false); ok {
 			t.Errorf("%q resolved, want a refusal", rel)
 		}
 	}
 
 	for _, rel := range []string{"", "traffic", "traffic/host", "traffic/_caX", "other"} {
-		if _, ok := s.wsResolveConfined(rel); !ok {
+		if _, ok := s.wsResolveConfined(req, rel, false); !ok {
 			t.Errorf("%q refused, want a resolution", rel)
 		}
 	}
 
 	link := filepath.Join(dir, "alias")
 	if err := os.Symlink(filepath.Join(dir, "traffic", "_ca"), link); err == nil {
-		if _, ok := s.wsResolveConfined("alias/mitmproxy-ca.pem"); ok {
+		if _, ok := s.wsResolveConfined(req, "alias/mitmproxy-ca.pem", false); ok {
 			t.Error("symlink alias to traffic/_ca resolved")
 		}
 	}
@@ -89,7 +90,7 @@ func TestWorkspaceDeleteKeepsPlatformPathsAndBlobsAreDenied(t *testing.T) {
 	s := &Server{m: &Manager{dir: dir}}
 	call := func(h http.HandlerFunc, method, target string) int {
 		rec := httptest.NewRecorder()
-		h(rec, httptest.NewRequest(method, target, nil))
+		h(rec, withAdmin(httptest.NewRequest(method, target, nil)))
 		return rec.Code
 	}
 

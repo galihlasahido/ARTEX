@@ -388,6 +388,23 @@ func hostAllowed(host string, hosts []string) bool {
 	return false
 }
 
+// canAccessConversation reports whether the caller owns (or is admin for) a chat
+// conversation. Conversations are private to their creator.
+func (s *Server) canAccessConversation(r *http.Request, convID int64) bool {
+	p, ok := identityFrom(r.Context())
+	if !ok {
+		return false
+	}
+	if p.admin() {
+		return true
+	}
+	if s.m == nil || s.m.PG() == nil {
+		return false
+	}
+	owner, err := s.m.PG().ConversationOwner(convID)
+	return err == nil && owner != "" && strings.EqualFold(owner, p.username)
+}
+
 // companyIDSet flattens the accessible-company map to a slice (unordered).
 func companyIDSet(ids map[int64]bool) []int64 {
 	out := make([]int64, 0, len(ids))
