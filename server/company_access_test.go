@@ -113,3 +113,32 @@ func TestCompanyAccess(t *testing.T) {
 		t.Fatalf("user reattribute = %d, want 403", code)
 	}
 }
+
+// TestCompanyTransfer: an admin can hand a company (e.g. one backfilled to the
+// ARTEX bootstrap on deploy) to a user; a non-admin cannot.
+func TestCompanyTransfer(t *testing.T) {
+	g := newGateServer(t)
+	_, aName := createTestUser(t, g, roleUser)
+	_, bName := createTestUser(t, g, roleUser)
+	aTok := userToken(t, g, aName, roleUser, 1)
+	bTok := userToken(t, g, bName, roleUser, 1)
+
+	co := createCompanyAs(t, g, aTok, fmt.Sprintf("xfer-%d", time.Now().UnixNano()))
+	path := "/api/companies/" + strconv.FormatInt(co, 10) + "/owner"
+
+	// A non-admin may not transfer, even its own company.
+	if code, _ := g.doAs(t, aTok, "PUT", path, `{"owner":"`+bName+`"}`); code != 403 {
+		t.Fatalf("user transfer = %d, want 403", code)
+	}
+	// Admin transfers A's company to B.
+	if code, body := g.do(t, "PUT", path, `{"owner":"`+bName+`"}`); code != 200 {
+		t.Fatalf("admin transfer = %d %v", code, body)
+	}
+	// Now B reaches it and A no longer does.
+	if code, _ := g.doAs(t, bTok, "GET", "/api/companies/"+strconv.FormatInt(co, 10), ""); code != 200 {
+		t.Fatalf("B GET transferred company = %d, want 200", code)
+	}
+	if code, _ := g.doAs(t, aTok, "GET", "/api/companies/"+strconv.FormatInt(co, 10), ""); code != 404 {
+		t.Fatalf("A GET company after transfer = %d, want 404", code)
+	}
+}
