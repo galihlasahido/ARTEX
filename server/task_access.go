@@ -356,6 +356,15 @@ func (s *Server) accessibleCompanyIDs(r *http.Request) (ids map[int64]bool, rest
 	return ids, true
 }
 
+// companyIDSet flattens the accessible-company map to a slice (unordered).
+func companyIDSet(ids map[int64]bool) []int64 {
+	out := make([]int64, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	return out
+}
+
 // accessibleTasks filters a task list to those the principal may access.
 func (s *Server) accessibleTasks(p principal, tasks []*Task) []*Task {
 	if p.admin() {

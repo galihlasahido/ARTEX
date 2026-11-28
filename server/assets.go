@@ -382,24 +382,40 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 	// beyond the last row can return an empty page without an expensive scan.
 	total := 0
 
+	// A 'user' may see only the assets of its own / group companies. company_id /
+	// task_id params it cannot reach return an empty page (not another tenant's
+	// data); an unscoped view is narrowed to its companies.
+	companyIDs, restricted := s.accessibleCompanyIDs(r)
+	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	if restricted {
+		if companyID > 0 && !companyIDs[companyID] {
+			writeJSON(w, 200, map[string]any{"count": 0, "total": 0, "assets": []*db.Asset{}})
+			return
+		}
+		if taskID > 0 && !s.requestTaskScope(r).allowsTask(strconv.FormatInt(taskID, 10)) {
+			writeJSON(w, 200, map[string]any{"count": 0, "total": 0, "assets": []*db.Asset{}})
+			return
+		}
+	}
+
 	if dsl := q.Get("dsl"); dsl != "" {
 		if err := db.ValidateDSL(dsl); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		// task_id scopes the DSL search to a task's assets (the task detail
-		// "test assets" search); 0 means the global asset view. company_id
-		// narrows it to one company (the sidebar switcher). Both are applied as
-		// SQL clauses next to the compiled DSL, never pasted into the DSL text.
-		taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
-		companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+		// A DSL search can scan the whole shared library, which has no owner
+		// column of its own, so a non-admin must scope it to a company or task it
+		// can reach (both already verified accessible above).
+		if restricted && companyID == 0 && taskID == 0 {
+			writeErr(w, http.StatusForbidden, "select a company or task to search its assets")
+			return
+		}
 		total, err = as.CountDSLForCompany(dsl, typ, taskID, companyID)
 		if err == nil && offset < total {
 			assets, err = as.QueryDSLForCompany(dsl, typ, taskID, companyID, limit, offset)
 		}
 	} else {
-		companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
-		taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
 		switch {
 		case companyID > 0:
 			total, err = as.CountByCompany(companyID, typ)
@@ -410,6 +426,16 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 			total, err = as.CountByTask(taskID, typ)
 			if err == nil && offset < total {
 				assets, err = as.QueryByTask(taskID, typ, limit, offset)
+			}
+		case restricted:
+			// Unscoped view for a non-admin: only its companies' assets.
+			if typ == "" {
+				typ = "root_domain"
+			}
+			ids := companyIDSet(companyIDs)
+			total, err = as.CountByCompaniesType(ids, typ)
+			if err == nil && offset < total {
+				assets, err = as.QueryByCompaniesType(ids, typ, limit, offset)
 			}
 		default:
 			if typ == "" {
@@ -448,6 +474,14 @@ func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
 	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	companyIDs, restricted := s.accessibleCompanyIDs(r)
+	if restricted {
+		if (companyID > 0 && !companyIDs[companyID]) ||
+			(taskID > 0 && !s.requestTaskScope(r).allowsTask(strconv.FormatInt(taskID, 10))) {
+			writeJSON(w, 200, map[string]int{})
+			return
+		}
+	}
 	var counts map[string]int
 	var err error
 	switch {
@@ -455,6 +489,8 @@ func (s *Server) assetCounts(w http.ResponseWriter, r *http.Request) {
 		counts, err = as.CountsByTypeForCompany(companyID)
 	case taskID > 0:
 		counts, err = as.CountsByTypeForTask(taskID)
+	case restricted:
+		counts, err = as.CountsByTypeForCompanies(companyIDSet(companyIDs))
 	default:
 		counts, err = as.CountsByType()
 	}
@@ -485,6 +521,20 @@ func (s *Server) deleteAssets(w http.ResponseWriter, r *http.Request) {
 	if len(req.IDs) == 0 {
 		writeErr(w, 400, "ids required")
 		return
+	}
+	// A 'user' may delete only assets of its own / group companies (asset ids are
+	// sequential, so an unfiltered delete was a cross-tenant destructive IDOR).
+	if companyIDs, restricted := s.accessibleCompanyIDs(r); restricted {
+		allowed, err := as.AssetIDsInCompanies(req.IDs, companyIDSet(companyIDs))
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		req.IDs = allowed
+		if len(req.IDs) == 0 {
+			writeJSON(w, 200, map[string]any{"deleted": 0})
+			return
+		}
 	}
 	deleted, err := as.DeleteByIDs(req.IDs)
 	if err != nil {
@@ -548,6 +598,19 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 	if as == nil {
 		writeErr(w, 503, "database unavailable")
 		return
+	}
+	// A 'user' may add assets only within a task it can reach; the shared library
+	// resolves company attribution by global scope, so an unscoped insert by a
+	// non-admin could poison another tenant's inventory.
+	if scope := s.requestTaskScope(r); scope.restricted() {
+		if req.TaskID <= 0 {
+			writeErr(w, http.StatusForbidden, "select a task to add assets to")
+			return
+		}
+		if !scope.allowsTask(strconv.FormatInt(req.TaskID, 10)) {
+			writeErr(w, http.StatusForbidden, "you do not have access to this task")
+			return
+		}
 	}
 
 	type result struct {
