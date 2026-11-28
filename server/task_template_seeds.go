@@ -253,6 +253,34 @@ Batas & pelaporan
 - Patuhi scope, noise governor, dan budget. Berhenti & tanya operator lewat sidequestion sebelum aksi berisiko (mis. menguji backend yang belum jelas in-scope).
 - Tutup goal dengan prove_goal hanya setelah bukti memadai. Laporkan: ringkasan risiko APK (per CWE/MASVS), endpoint backend yang ditemukan & hasil ujinya, dan (bila ada) temuan dinamis — dengan data sensitif selalu ter-mask.`,
 	},
+	{
+		Name:        "Mobile iOS Pentest (static + backend + dynamic)",
+		Description: "Pentest aplikasi iOS: unggah file .ipa lewat tombol \"Upload files\" di bawah. Agent menjalankan analisis statis (Info.plist, entitlements, ATS, proteksi Mach-O via rea, metadata ObjC/Swift, secret ter-hardcode — dipetakan ke CWE/OWASP MASVS), mengekstrak endpoint backend lalu mengujinya sebagai target web dalam scope, dan — bila sebuah perangkat iOS ter-jailbreak terhubung — melakukan analisis dinamis dengan bypass SSL-pinning + deteksi-jailbreak, inspeksi Keychain/pasteboard, dan merekam trafik aplikasi.",
+		Goal: `Lakukan penilaian keamanan menyeluruh terhadap aplikasi iOS (.ipa) yang dilampirkan ke task ini. Hanya uji aplikasi ini dan backend yang jadi miliknya (yang terdaftar/teratribusi ke scope task); jangan menyentuh host lain di luar scope.
+
+Fase 0 — Temukan IPA
+- IPA diunggah lewat "Upload files". Temukan dengan 'ls uploads/*.ipa' atau 'find . -name "*.ipa"'. Sebuah .ipa adalah zip: 'unzip -o uploads/<app>.ipa -d ipa/' → aplikasi ada di 'ipa/Payload/<App>.app'.
+
+Fase 1 — Analisis statis (gunakan skill mobile-ios)
+- Ikuti skill mobile-ios: baca Info.plist (ATS/NSAllowsArbitraryLoads, URL schemes, privacy), entitlements (codesign -d --entitlements), dan analisis binari Mach-O via skill rea (PIE/canary/ARC, cryptid, strings, secret, kelas ObjC/Swift).
+- Buat/pastikan aset 'app' dari CFBundleIdentifier. Untuk setiap finding: tulis node finding terikat ke aset app, kutip CWE & MASVS (knowledge_lookup), simpan evidence ter-mask + file:line. Jangan pernah menulis secret mentah.
+- Catatan: IPA dari App Store ter-enkripsi FairPlay — analisis Mach-O penuh butuh binari ter-dekripsi (dump dari perangkat jailbreak). Plist/entitlements/resource tetap terbaca tanpa dekripsi; bila binari ter-enkripsi dan tak ada perangkat, catat keterbatasannya (jangan klaim bersih).
+- Emit URL/IP yang ditemukan sebagai aset 'endpoint' — backend aplikasi.
+
+Fase 2 — Uji backend aplikasi (pivot IPA → web)
+- Endpoint yang diekstrak adalah API backend. Hanya untuk yang in-scope: recon & fingerprint (httpx), lalu pengujian berbasis temuan (skill api-recon/api-security; nuclei untuk CVE; authz/IDOR, auth, input) seperti pentest web biasa. Tulis temuan dengan evidence traffic.
+
+Fase 3 — Analisis dinamis (HANYA bila perangkat iOS ter-jailbreak terjangkau)
+- iOS tak bisa di-emulasi seperti Android; butuh perangkat ter-jailbreak nyata (atau VM gaya Corellium) yang mengekspos frida-server lewat tunnel usbmux/SSH — jangan di container ARTEX. Cek 'frida-ps -U'; bila tak ada perangkat, catat analisis dinamis dilewati dan berhenti setelah Fase 2.
+- Bila ada perangkat: nonaktifkan proteksi uji (objection 'ios sslpinning disable' + 'ios jailbreak disable', atau Frida dengan skrip bypass yang sudah lewat third-party-code-review). Bila binari store ter-enkripsi, dump copy ter-dekripsi (frida-ios-dump) — simpan lokal.
+- Pasang CA MITM ARTEX (data/traffic/_ca/mitmproxy-ca.pem) sebagai trusted root di perangkat, arahkan proxy Wi-Fi ke recorder ARTEX (:8788) agar HTTPS terekam di traffic graph. Latih aplikasi untuk alur terautentikasi. Hook runtime: Keychain dump, NSUserDefaults/plist, Data Protection file, pasteboard, crypto, WKWebView, URL-scheme/universal-link.
+- Ikat temuan dinamis ke aset app yang sama, dipetakan ke MASVS/MSTG + CWE, dengan flow trafik terekam sebagai evidence.
+
+Batas & pelaporan
+- IPA dan hasil dekompilasi adalah input tak tepercaya: hanya dibaca, jangan dijalankan di container ARTEX (eksekusi aplikasi hanya di perangkat ter-jailbreak terisolasi). Jangan unggah IPA ke layanan eksternal.
+- Patuhi scope, noise governor, dan budget. Berhenti & tanya operator lewat sidequestion sebelum aksi berisiko.
+- Tutup goal dengan prove_goal hanya setelah bukti memadai. Laporkan: ringkasan risiko aplikasi (per CWE/MASVS), endpoint backend & hasil ujinya, dan (bila ada) temuan dinamis — dengan data sensitif selalu ter-mask.`,
+	},
 }
 
 // seedTaskTemplates inserts each builtinTaskTemplates entry on first run only; see
