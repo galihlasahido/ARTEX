@@ -836,6 +836,8 @@ func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 		subject = toolName
 	case "tool_input":
 		subject = string(input)
+	case "command":
+		subject = shellCommandOf(toolName, input)
 	default:
 		return false
 	}
@@ -843,6 +845,32 @@ func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 		return r.re != nil && r.re.MatchString(subject)
 	}
 	return strings.Contains(subject, r.Pattern)
+}
+
+// shellCommandOf returns the shell command a tool executes — Bash / shell_open's
+// "command", shell_send's "text" — and "" for every other tool. Destructive
+// built-in rules match against this rather than the whole serialized tool_input
+// so they gate what is EXECUTED, not prose the agent merely writes or records: a
+// runbook mentioning "reboot", a PoC script containing requests.delete(), or a
+// recorded fact about a /delete endpoint are not actions and must not be denied.
+// (Mirrors guard.toolAuditCommand; kept here to avoid an intercept→guard import
+// cycle, since guard is wired from intercept.)
+func shellCommandOf(toolName string, input []byte) string {
+	switch toolName {
+	case "Bash", "shell_open":
+		var in struct {
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal(input, &in)
+		return in.Command
+	case "shell_send":
+		var in struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(input, &in)
+		return in.Text
+	}
+	return ""
 }
 
 func defaultMessage(action, name string) string {

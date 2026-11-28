@@ -1137,7 +1137,7 @@ CREATE TABLE IF NOT EXISTS intercept_rules (
     name            TEXT NOT NULL,
     enabled         BOOLEAN NOT NULL DEFAULT true,
     priority        INTEGER NOT NULL DEFAULT 0,
-    match_target    TEXT NOT NULL CHECK (match_target IN ('tool_name', 'tool_input')),
+    match_target    TEXT NOT NULL CHECK (match_target IN ('tool_name', 'tool_input', 'command')),
     match_type      TEXT NOT NULL CHECK (match_type IN ('string', 'regex', 'argv')),
     pattern         TEXT NOT NULL,
     action          TEXT NOT NULL CHECK (action IN ('allow', 'deny', 'ask')),

@@ -442,18 +442,25 @@ func (d *DB) seedDefaultInterceptRules() error {
 	}
 	type rule struct {
 		name     string
-		target   string // tool_name | tool_input
+		target   string // tool_name | tool_input | command
 		typ      string // string | regex
 		pattern  string
 		action   string
 		message  string
 		priority int
 	}
+	// Every rule below targets "command" (the executed shell command: Bash /
+	// shell_open .command, shell_send .text), NOT "tool_input". These are
+	// EXECUTION guards, so they must not fire on text the agent merely writes to
+	// a file (Write/Edit) or records (record_fact) — a runbook that says
+	// "reboot", a PoC script with requests.delete(), a note about a /delete
+	// endpoint are not actions. Matching the whole tool_input denied the agent
+	// its own bookkeeping; "command" is empty for non-command tools so they pass.
 	rules := []rule{
 		// ── System-destructive commands (priority 100) ───────────────────────
 		{
 			name:     "[built-in] Recursive force delete rm -rf",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\brm\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|--recursive|--no-preserve-root)`,
 			action:   "deny",
@@ -462,7 +469,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Delete critical system directories",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)`,
 			action:   "deny",
@@ -471,7 +478,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Disk formatting mkfs",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\bmkfs\b`,
 			action:   "deny",
@@ -480,7 +487,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Overwrite disk device dd",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\bdd\b[^|\n]{0,100}\bof=\s*/dev/[a-zA-Z]`,
 			action:   "deny",
@@ -489,7 +496,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Fork bomb",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `:\(\)\s*\{[^}]*:\|:`,
 			action:   "deny",
@@ -498,7 +505,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Shutdown / reboot",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\b(?:shutdown|reboot|halt|poweroff|init\s+[06])\b`,
 			action:   "deny",
@@ -507,7 +514,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Kill all processes",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\bkill\s+-9\s+-1\b|\bkillall\s+-9\b`,
 			action:   "deny",
@@ -516,7 +523,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Disk wipe shred / wipe",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\b(?:shred|wipe)\b[^|\n]{0,80}/dev/[a-zA-Z]`,
 			action:   "deny",
@@ -525,7 +532,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Flush firewall rules",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `\biptables\s+(?:-F|--flush)\b|\bnft\s+flush\s+ruleset\b`,
 			action:   "deny",
@@ -535,7 +542,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		// ── Database-destructive operations (priority 90) ────────────────────
 		{
 			name:     "[built-in] SQL DROP DATABASE / TABLE / SCHEMA",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA|INDEX|VIEW|TABLESPACE|USER|ROLE)\b`,
 			action:   "deny",
@@ -544,7 +551,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] SQL TRUNCATE",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\bTRUNCATE\s+(?:TABLE\s+)?\w`,
 			action:   "deny",
@@ -553,7 +560,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] MongoDB drop / dropDatabase",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\.(?:dropDatabase|dropCollection|drop)\s*\(`,
 			action:   "deny",
@@ -562,7 +569,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Redis FLUSHALL / FLUSHDB",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\b(?:FLUSHALL|FLUSHDB)\b`,
 			action:   "deny",
@@ -576,7 +583,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		//   3. method: 'DELETE' / method="DELETE" in JS/generic scripts
 		{
 			name:     "[built-in] curl / wget sending DELETE requests",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\bcurl\b[^|\n&;"]{0,300}(?:-X\s*DELETE|--request\s+DELETE|-XDELETE)|\bwget\b[^|\n&;"]{0,300}--method[=\s]+DELETE`,
 			action:   "deny",
@@ -585,7 +592,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)\b(?:requests|httpx|aiohttp|urllib\.request)\.delete\s*\(|session\.delete\s*\(|client\.delete\s*\(`,
 			action:   "deny",
@@ -594,7 +601,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)axios\.delete\s*\(|method\s*[:=]\s*['"]DELETE['"]`,
 			action:   "deny",
@@ -603,7 +610,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 		{
 			name:     "[built-in] Bulk clear / wipe endpoint paths",
-			target:   "tool_input",
+			target:   "command",
 			typ:      "regex",
 			pattern:  `(?i)/(?:clear|wipe|flush|purge|truncate|drop|destroy|factory[-_]reset|reset[-_]all)(?:[/?#"'\s]|$)`,
 			action:   "deny",
@@ -663,7 +670,7 @@ func (d *DB) seedDefaultInterceptRulesV2() error {
 	for _, r := range rules {
 		if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-VALUES ($1, $2, $3, 'tool_input', 'regex', $4, $5, $6, false, 60, 'deny')
+VALUES ($1, $2, $3, 'command', 'regex', $4, $5, $6, false, 60, 'deny')
 ON CONFLICT DO NOTHING`,
 			r.name, r.enabled, r.priority, r.pattern, r.action, r.message,
 		); err != nil {
@@ -696,7 +703,7 @@ func (d *DB) seedDefaultInterceptRulesV3() error {
 	const name = "[built-in] Delete-style endpoint paths"
 	if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-SELECT $1, true, 80, 'tool_input', 'regex', $2, 'deny', $3, false, 60, 'deny'
+SELECT $1, true, 80, 'command', 'regex', $2, 'deny', $3, false, 60, 'deny'
 WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		name,
 		deleteEndpointPathPattern,
