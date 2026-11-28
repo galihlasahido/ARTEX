@@ -1604,6 +1604,38 @@ func (t *Traffic) Hosts() ([]HostCount, error) {
 	return out, rows.Err()
 }
 
+// HostForExchange returns the recorded host of one exchange (empty when the id
+// is unknown). Used to scope a by-id read to a caller's accessible hosts.
+func (t *Traffic) HostForExchange(id string) (string, error) {
+	var host string
+	err := t.db.QueryRow(`SELECT host FROM exchanges WHERE id=?`, id).Scan(&host)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return host, err
+}
+
+// HostsForBlob returns the hosts of every exchange whose request or response
+// body is stored as this blob hash, so a by-hash read can be scoped to a
+// caller's accessible hosts.
+func (t *Traffic) HostsForBlob(hash string) ([]string, error) {
+	rows, err := t.db.Query(`SELECT DISTINCT e.host FROM exchange_bodies b
+JOIN exchanges e ON e.id=b.id WHERE b.req_blob=? OR b.resp_blob=?`, hash, hash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // Count returns total recorded exchanges.
 func (t *Traffic) Count() (int, error) {
 	var n int

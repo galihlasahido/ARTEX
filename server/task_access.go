@@ -308,7 +308,10 @@ func (s *Server) companyAccess(r *http.Request) db.CompanyAccess {
 	if p.admin() {
 		return db.CompanyAccess{Admin: true}
 	}
-	gids, _ := s.m.PG().GroupsForUser(p.username)
+	var gids []int64
+	if s.m != nil && s.m.PG() != nil {
+		gids, _ = s.m.PG().GroupsForUser(p.username)
+	}
 	return db.CompanyAccess{Owner: p.username, GroupIDs: gids}
 }
 
@@ -346,6 +349,9 @@ func (s *Server) accessibleCompanyIDs(r *http.Request) (ids map[int64]bool, rest
 	if access.Admin {
 		return nil, false
 	}
+	if s.m == nil || s.m.PG() == nil {
+		return map[int64]bool{}, true // no DB: restricted to nothing (degraded/test path)
+	}
 	list, err := s.m.PG().Companies().AccessibleCompanyIDs(access)
 	ids = make(map[int64]bool, len(list))
 	if err == nil {
@@ -354,6 +360,32 @@ func (s *Server) accessibleCompanyIDs(r *http.Request) (ids map[int64]bool, rest
 		}
 	}
 	return ids, true
+}
+
+// accessibleTrafficHosts returns the hosts a caller may see traffic for (the
+// hosts of its accessible companies' assets) and whether the caller is
+// restricted. Traffic has no owner column, so host membership is the only lever;
+// a restricted caller with no hosts sees nothing. Admin → (nil, false).
+func (s *Server) accessibleTrafficHosts(r *http.Request) (hosts []string, restricted bool) {
+	ids, restricted := s.accessibleCompanyIDs(r)
+	if !restricted {
+		return nil, false
+	}
+	if s.m == nil || s.m.PG() == nil {
+		return nil, true
+	}
+	hosts, _ = s.m.PG().Assets().HostsForCompanies(companyIDSet(ids))
+	return hosts, true
+}
+
+// hostAllowed reports whether host is in the restricted caller's accessible set.
+func hostAllowed(host string, hosts []string) bool {
+	for _, h := range hosts {
+		if strings.EqualFold(h, host) {
+			return true
+		}
+	}
+	return false
 }
 
 // companyIDSet flattens the accessible-company map to a slice (unordered).

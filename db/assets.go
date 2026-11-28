@@ -1179,6 +1179,31 @@ func (s *AssetStore) CountByCompaniesType(companyIDs []int64, typ string) (int, 
 	return n, err
 }
 
+// HostsForCompanies returns the distinct hosts (domain or ip) of the assets of
+// a set of companies — the lever for scoping traffic (which has no owner of its
+// own) to a non-admin's accessible companies. Empty set → no hosts.
+func (s *AssetStore) HostsForCompanies(companyIDs []int64) ([]string, error) {
+	if len(companyIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT COALESCE(NULLIF(domain,''), NULLIF(ip,''))
+FROM assets WHERE ` + companyInClause(companyIDs) + `
+  AND COALESCE(NULLIF(domain,''), NULLIF(ip,'')) IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // AssetIDsInCompanies returns the subset of ids whose asset is attributed to one
 // of companyIDs — used to narrow a delete request to a non-admin's own assets.
 func (s *AssetStore) AssetIDsInCompanies(ids, companyIDs []int64) ([]int64, error) {

@@ -237,6 +237,33 @@ var adminPatterns = map[string]bool{
 	// an admin may trigger it.
 	"POST /api/companies/reattribute": true,
 
+	// Traffic store: destructive, global, or outbound actions. The recorded MITM
+	// capture has no owner column, so these cannot be safely per-user scoped and
+	// are operator/admin maintenance. replay sends a live outbound request
+	// (SSRF); delete/all wipes the whole multi-tenant store; ingest/import inject
+	// into it. Reads stay open and are host-scoped to the caller's companies.
+	"DELETE /api/traffic":          true,
+	"DELETE /api/traffic/hosts":    true,
+	"DELETE /api/traffic/all":      true,
+	"POST /api/traffic/ingest":     true,
+	"POST /api/traffic/replay":     true,
+	"POST /api/traffic/import/har": true,
+	// Traffic rewrite rules & tamper hooks change the proxy for everyone — their
+	// own file headers say admin/operator only, but they were never gated.
+	"GET /api/traffic/rewrite-rules":              true,
+	"GET /api/traffic/hooks":                      true,
+	"GET /api/traffic/hooks/{id}/versions":        true,
+	"POST /api/traffic/rewrite-rules":             true,
+	"PUT /api/traffic/rewrite-rules/{id}":         true,
+	"DELETE /api/traffic/rewrite-rules/{id}":      true,
+	"POST /api/traffic/rewrite-rules/{id}/toggle": true,
+	"POST /api/traffic/hooks":                     true,
+	"PUT /api/traffic/hooks/{id}":                 true,
+	"DELETE /api/traffic/hooks/{id}":              true,
+	"POST /api/traffic/hooks/{id}/toggle":         true,
+	"POST /api/traffic/hooks/{id}/rollback":       true,
+	"POST /api/traffic/hooks/dry-run":             true,
+
 	// Asset interception (System > Asset Interception).
 	"POST /api/asset-intercept/rules":             true,
 	"PUT /api/asset-intercept/rules/{id}":         true,

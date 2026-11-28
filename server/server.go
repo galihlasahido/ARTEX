@@ -3731,16 +3731,34 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 	size := atoiDefault(q.Get("size"), 100)
 	// company narrows the list to the hosts that company owns, so the page
 	// follows the sidebar switcher like every other asset-backed view.
-	hosts, err := s.companyHosts(int64(atoiDefault(q.Get("company"), 0)))
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
+	company := int64(atoiDefault(q.Get("company"), 0))
 	pq := parseTrafficPageQuery(q)
-	pq.Hosts = hosts
-	pq.MatchNone = q.Get("company") != "" && len(hosts) == 0 // a company owning no host matches nothing
+	allowedHosts, restricted := s.accessibleTrafficHosts(r)
+	switch {
+	case company > 0:
+		// A 'user' may only scope to a company it owns; otherwise match nothing.
+		if restricted && !s.canAccessCompany(r, company) {
+			pq.MatchNone = true
+		} else {
+			hosts, err := s.companyHosts(company)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+			pq.Hosts = hosts
+			pq.MatchNone = len(hosts) == 0 // a company owning no host matches nothing
+		}
+	case restricted:
+		// No company selected: a 'user' sees only its own companies' hosts, never
+		// the whole multi-tenant capture.
+		pq.Hosts = allowedHosts
+		pq.MatchNone = len(allowedHosts) == 0
+	}
 	ex, matched, _ := tr.Page(pq, page, size)
 	count, _ := tr.Count() // global total, for the stat card
+	if restricted {
+		count = matched // do not reveal the global capture size to a scoped user
+	}
 	writeJSON(w, 200, map[string]any{
 		"enabled":   s.m.TrafficEnabled(), // reflect the capture toggle
 		"proxy":     s.m.ProxyAddr(),
@@ -3765,6 +3783,16 @@ func (s *Server) getTrafficHosts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	// A 'user' sees only the hosts of its own companies' captured traffic.
+	if allowed, restricted := s.accessibleTrafficHosts(r); restricted {
+		filtered := hosts[:0]
+		for _, h := range hosts {
+			if hostAllowed(h.Host, allowed) {
+				filtered = append(filtered, h)
+			}
+		}
+		hosts = filtered
 	}
 	writeJSON(w, 200, map[string]any{"hosts": hosts})
 }
@@ -3860,6 +3888,16 @@ func (s *Server) getTrafficExchange(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "missing id")
 		return
 	}
+	// A 'user' may read an exchange only on a host of its own companies (ids are
+	// guessable, so an unscoped read was a cross-tenant IDOR onto raw
+	// request/response bodies — credentials, tokens).
+	if allowed, restricted := s.accessibleTrafficHosts(r); restricted {
+		host, _ := tr.HostForExchange(id)
+		if host == "" || !hostAllowed(host, allowed) {
+			writeErr(w, 404, "not found")
+			return
+		}
+	}
 	req, resp, err := tr.Get(id)
 	if err != nil {
 		writeErr(w, 404, err.Error())
@@ -3889,6 +3927,13 @@ func (s *Server) getTrafficStream(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		writeErr(w, 400, "missing exchange")
 		return
+	}
+	if allowed, restricted := s.accessibleTrafficHosts(r); restricted {
+		host, _ := tr.HostForExchange(id)
+		if host == "" || !hostAllowed(host, allowed) {
+			writeErr(w, 404, "not found")
+			return
+		}
 	}
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -3992,6 +4037,22 @@ func (s *Server) getTrafficBlob(w http.ResponseWriter, r *http.Request) {
 	if hash == "" {
 		writeErr(w, 400, "missing hash")
 		return
+	}
+	// A 'user' may fetch a body blob only if some exchange on one of its
+	// companies' hosts stored it.
+	if allowed, restricted := s.accessibleTrafficHosts(r); restricted {
+		blobHosts, _ := tr.HostsForBlob(hash)
+		ok := false
+		for _, h := range blobHosts {
+			if hostAllowed(h, allowed) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			writeErr(w, 404, "not found")
+			return
+		}
 	}
 	f, size, err := tr.Blob(hash)
 	if err != nil {

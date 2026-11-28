@@ -73,6 +73,12 @@ func (s *Server) exportTrafficHAR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pq := parseTrafficPageQuery(r.URL.Query())
+	// A 'user' may export only its own companies' hosts, never the whole
+	// multi-tenant capture.
+	if allowed, restricted := s.accessibleTrafficHosts(r); restricted {
+		pq.Hosts = allowed
+		pq.MatchNone = len(allowed) == 0
+	}
 	doc, meta, err := tr.ExportHAR(pq, traffic.HARExportOptions{CreatorVersion: BuildVersion})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
