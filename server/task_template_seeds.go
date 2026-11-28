@@ -287,7 +287,7 @@ Batas & pelaporan
 		Goal: `Lakukan pentest aplikasi Android yang SUDAH ter-install di emulator ter-root lokal, dengan fokus pada backend yang dipanggil aplikasi. Nama package (mis. com.example.app) ada di deskripsi/awal task. Hanya uji aplikasi ini dan backend yang jadi miliknya & masuk scope; jangan menyentuh host lain.
 
 Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti dan beri tahu operator)
-- Cek 'GET /api/mobile-node' harus connected:true dan memberi adb_addr ($ARTEX_MOBILE_ADB). Bila tidak: minta operator menjalankan mobile-node agent DI HOST (lihat deploy/mobile-node/README.md) yang menjembatani emulator lokal (adbd 127.0.0.1:5555) ke ARTEX. Jangan lanjut tanpa node.
+- Cek 'GET /api/mobile-node' harus connected:true dan memberi adb_addr ($ARTEX_MOBILE_ADB). Bila tidak: berhenti dan minta operator (lewat sidequestion) menjalankan mobile-node agent DI HOST untuk menjembatani emulator lokal (adbd 127.0.0.1:5555) ke ARTEX; prosedurnya ada di repo pada mesin host (folder deploy/mobile-node/) dan dijalankan operator — JANGAN mengunduh file/skrip apa pun dari internet untuk ini. Jangan lanjut tanpa node.
 - 'adb connect $ARTEX_MOBILE_ADB' lalu 'adb devices' — pastikan emulator terlihat. 'frida-ps -U' untuk memastikan frida-server hidup di emulator.
 - Konfirmasi package ter-install: 'adb -s $ARTEX_MOBILE_ADB shell pm list packages | grep <package>'.
 
@@ -318,7 +318,7 @@ Batas & pelaporan
 		Goal: `Pentest aplikasi Android ber-RASP yang SUDAH ter-install di emulator ter-root lokal: tembus proteksi runtime-nya SECUKUPNYA agar aplikasi jalan & bisa dilatih, lalu uji BACKEND-nya secara penuh. Bypass RASP adalah sarana, bukan tujuan — nilai utama ada di backend. Nama package ada di deskripsi task. Hanya uji aplikasi ini & backend miliknya yang in-scope; jangan menyentuh host lain. Ikuti skill 'mobile-rasp-bypass' untuk teknik, dan 'mobile-apk'/'api-security' untuk backend.
 
 Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti & beri tahu operator)
-- 'GET /api/mobile-node' harus connected:true (beri adb_addr $ARTEX_MOBILE_ADB). Bila tidak: minta operator menjalankan mobile-node agent DI HOST (deploy/mobile-node/README.md). Jangan lanjut tanpa node.
+- 'GET /api/mobile-node' harus connected:true (beri adb_addr $ARTEX_MOBILE_ADB). Bila tidak: berhenti dan minta operator (lewat sidequestion) menjalankan mobile-node agent DI HOST (prosedur ada di repo pada mesin host, folder deploy/mobile-node/, dijalankan operator — JANGAN unduh file/skrip dari internet). Jangan lanjut tanpa node.
 - 'adb connect $ARTEX_MOBILE_ADB'; 'adb devices'; 'frida-ps -U' (pastikan frida-server hidup). Konfirmasi package ter-install: 'pm list packages | grep <package>'.
 - CATATAN DexGuard: bila proteksi = DexGuard/Guardsquare, JANGAN pakai Frida — keberadaan frida-server saja memicu native gate. Tempuh jalur patch statik (Fase 2b).
 
