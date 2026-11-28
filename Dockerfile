@@ -275,6 +275,51 @@ RUN set -eux; \
     apktool --version; aapt version; apksigner --version; adb --version; jadx --version
 
 
+# Infrastructure assessment tooling (skills: cloud-audit, ad-internal,
+# k8s-container). impacket / nmap / hydra / hashcat / john / ncrack are already
+# installed in the base apt block above. Added here: SMB/LDAP clients, kubectl
+# (official k8s apt repo, GPG-verified, both arches), and the Python offensive
+# tools in isolated venvs so their large dependency trees never clash with the
+# image python or each other. Pins: prowler (cloud posture, supports py<3.14),
+# NetExec (AD). trivy is intentionally omitted — it downloads a vulnerability DB
+# over the network at scan time, which a program's egress allowlist blocks.
+ARG K8S_APT_MINOR=v1.31
+ARG PROWLER_VERSION=5.49.0
+ARG NETEXEC_VERSION=1.5.1
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ldap-utils smbclient gnupg \
+      build-essential python3-dev libffi-dev libssl-dev libkrb5-dev cargo rustc; \
+    mkdir -p /etc/apt/keyrings; \
+    curl -fsSL "https://pkgs.k8s.io/core:/stable:/${K8S_APT_MINOR}/deb/Release.key" \
+      | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg; \
+    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${K8S_APT_MINOR}/deb/ /" \
+      > /etc/apt/sources.list.d/kubernetes.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends kubectl; \
+    python -m venv /opt/prowler; \
+    /opt/prowler/bin/pip install --no-cache-dir "prowler==${PROWLER_VERSION}"; \
+    ln -sf /opt/prowler/bin/prowler /usr/local/bin/prowler; \
+    python -m venv /opt/adtools; \
+    /opt/adtools/bin/pip install --no-cache-dir bloodhound awscli; \
+    ln -sf /opt/adtools/bin/bloodhound-python /usr/local/bin/bloodhound-python; \
+    ln -sf /opt/adtools/bin/aws /usr/local/bin/aws; \
+    python -m venv /opt/netexec; \
+    ( /opt/netexec/bin/pip install --no-cache-dir "netexec==${NETEXEC_VERSION}" \
+      && ln -sf /opt/netexec/bin/nxc /usr/local/bin/nxc \
+      && ln -sf /opt/netexec/bin/netexec /usr/local/bin/netexec ) \
+      || echo "WARN: netexec ${NETEXEC_VERSION} install failed; skipped (impacket/nmap remain)"; \
+    apt-get purge -y build-essential python3-dev libffi-dev libssl-dev libkrb5-dev cargo rustc; \
+    apt-get autoremove -y; \
+    rm -rf /var/lib/apt/lists/*; \
+    kubectl version --client >/dev/null; \
+    prowler -v >/dev/null; \
+    aws --version; \
+    bloodhound-python --help >/dev/null 2>&1 || true; \
+    (nxc --version >/dev/null 2>&1 && echo "netexec: ok") || echo "netexec: absent"
+
+
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
 # @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
 # `npx @playwright/mcp` is not used: it queries the npm registry on every start even
