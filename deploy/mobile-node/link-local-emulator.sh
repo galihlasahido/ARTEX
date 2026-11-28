@@ -11,11 +11,17 @@
 # Prerequisites:
 #   - a rooted emulator running (adbd on 127.0.0.1:5555), frida-server on it;
 #   - Go + this repo on the host (the agent runs via `go run`);
-#   - a mobile-node token from ARTEX (ARTEX_NODE_TOKEN), or an admin JWT
-#     (ARTEX_ADMIN_TOKEN) so this script can mint one.
+#   - the ability to authenticate to ARTEX, in any ONE of three ways:
+#       * ARTEX_NODE_TOKEN  — a mobile-node token already minted in ARTEX, or
+#       * ARTEX_ADMIN_TOKEN — an admin JWT, so this script mints one, or
+#       * nothing — the script logs you in (admin account) and mints one.
+#     The minted node token does NOT expire until rotated, so a multi-day scan
+#     keeps running and the node auto-reconnects without a new login.
 #
 # Usage:
 #   AVD=<avd name>                ./link-local-emulator.sh     # pick the emulator by AVD name
+#   ./link-local-emulator.sh                                   # prompts to log in, then mints the token
+#   ARTEX_USER=ARTEX ./link-local-emulator.sh                  # prompts only for the password
 #   ARTEX_NODE_TOKEN=<raw token>  ./link-local-emulator.sh
 #   ARTEX_ADMIN_TOKEN=<admin JWT> ./link-local-emulator.sh      # mints the token
 #   # remote ARTEX + local emulator: forward the recorder and set the proxy too:
@@ -107,16 +113,41 @@ if [ "${START_FRIDA:-0}" = "1" ]; then
     >/dev/null 2>&1 || log "WARN: could not start frida-server (push it to /data/local/tmp and chmod +x first)"
 fi
 
-# --- node token: use the given one, or mint it with an admin JWT ---------------
+# --- node token: use the given one, mint with an admin JWT, or just log in -----
+# The minted node token does NOT time-expire (ARTEX stores its hash and the node
+# re-auths with it on every reconnect, surviving container restarts and multi-day
+# scans) — it is valid until you rotate it. The login JWT below is used only for
+# this one mint call, so its 7-day TTL never affects a running scan.
 NODE_TOKEN="${ARTEX_NODE_TOKEN:-}"
 if [ -z "$NODE_TOKEN" ]; then
-  [ -n "${ARTEX_ADMIN_TOKEN:-}" ] || die "set ARTEX_NODE_TOKEN (from ARTEX), or ARTEX_ADMIN_TOKEN (admin JWT) so this script can mint one"
+  jwt="${ARTEX_ADMIN_TOKEN:-}"
+  if [ -z "$jwt" ]; then
+    # No token supplied: log in to ARTEX (admin or admin-capable account) to get
+    # one. Username from ARTEX_USER or prompt; password from ARTEX_PASS or a
+    # hidden prompt (kept out of argv and shell history).
+    user="${ARTEX_USER:-}"
+    if [ -z "$user" ]; then printf 'ARTEX username: ' >&2; IFS= read -r user; fi
+    pass="${ARTEX_PASS:-}"
+    if [ -z "$pass" ]; then
+      printf 'ARTEX password for %s: ' "$user" >&2
+      stty -echo 2>/dev/null || true; IFS= read -r pass; stty echo 2>/dev/null || true
+      printf '\n' >&2
+    fi
+    [ -n "$user" ] && [ -n "$pass" ] || die "a username and password are required to log in (or set ARTEX_NODE_TOKEN / ARTEX_ADMIN_TOKEN)"
+    log "logging in to $ARTEX_URL as $user ..."
+    body="$(ARTEX_U="$user" ARTEX_P="$pass" python3 -c 'import json,os; print(json.dumps({"username":os.environ["ARTEX_U"],"password":os.environ["ARTEX_P"]}))')"
+    lresp="$(printf '%s' "$body" | curl -fsS -X POST "$ARTEX_URL/api/auth/login" -H 'Content-Type: application/json' --data-binary @-)" \
+      || die "login failed — check $ARTEX_URL, the username and password (admin role is needed to mint a node token)"
+    jwt="$(printf '%s' "$lresp" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("token",""))')"
+    [ -n "$jwt" ] || die "login returned no token: $lresp"
+    log "logged in"
+  fi
   log "minting a mobile-node token via $ARTEX_URL ..."
-  resp="$(curl -fsS -X POST "$ARTEX_URL/api/mobile-node/token" -H "Authorization: Bearer $ARTEX_ADMIN_TOKEN")" \
-    || die "token mint failed — is ARTEX up at $ARTEX_URL and the admin token valid?"
+  resp="$(curl -fsS -X POST "$ARTEX_URL/api/mobile-node/token" -H "Authorization: Bearer $jwt")" \
+    || die "token mint failed — is ARTEX up at $ARTEX_URL and is the login/token for an admin account?"
   NODE_TOKEN="$(printf '%s' "$resp" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("token",""))')"
   [ -n "$NODE_TOKEN" ] || die "no token in response: $resp"
-  log "token minted (shown once by ARTEX)"
+  log "token minted (does not expire until rotated)"
 fi
 
 # --- derive the WebSocket URL from ARTEX_URL -----------------------------------
