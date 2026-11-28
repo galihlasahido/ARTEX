@@ -252,8 +252,12 @@ func (s *Server) interceptListPending(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	scope := s.requestTaskScope(r) // a 'user' sees only its own / group tasks' approvals (+ shared chat)
 	out := make([]interceptPendingDTO, 0, len(pending))
 	for _, p := range pending {
+		if !scope.allowsPending(p.TaskID) {
+			continue
+		}
 		out = append(out, pendingDTO(p))
 	}
 	writeJSON(w, 200, map[string]any{"pending": out})
@@ -278,6 +282,10 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
+	if !s.requestTaskScope(r).allowsPending(p.TaskID) {
+		writeErr(w, 403, "you do not have access to this approval")
+		return
+	}
 	writeJSON(w, 200, pendingDTO(*p))
 }
 
@@ -291,13 +299,17 @@ func (s *Server) interceptListTaskItems(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "bad task id")
 		return
 	}
+	if !s.requestTaskScope(r).allowsTask(taskID) {
+		writeErr(w, 403, "you do not have access to this task")
+		return
+	}
 	q := r.URL.Query()
 	filter, err := interceptFilterParams(q)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if q.Get("page") == "" && q.Get("size") == "" && filter == (db.InterceptApprovalFilter{}) {
+	if q.Get("page") == "" && q.Get("size") == "" && !filter.UserFilters() {
 		items, err := pg.ListTaskIntercepts(taskID)
 		if err != nil {
 			writeErr(w, 500, err.Error())
@@ -332,8 +344,11 @@ func (s *Server) interceptHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if q.Get("page") == "" && q.Get("size") == "" && filter == (db.InterceptApprovalFilter{}) {
-		items, err := pg.ListAllIntercepts(200)
+	scope := s.requestTaskScope(r) // narrow history to the caller's own / group (and shared chat) approvals
+	filter.Restrict = scope.restricted()
+	filter.TaskIDs = scope.taskIDList()
+	if q.Get("page") == "" && q.Get("size") == "" && !filter.UserFilters() {
+		items, err := pg.ListAllIntercepts(200, filter)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -408,6 +423,23 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "decision must be allowed or denied")
 		return
 	}
+	// A 'user' may decide only its own / group tasks' approvals (and shared chat
+	// approvals). Deciding another user's task would run or block its tool call.
+	if scope := s.requestTaskScope(r); scope.restricted() {
+		p, err := s.m.PG().GetInterceptPending(id)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if p == nil {
+			writeErr(w, 404, "not found")
+			return
+		}
+		if !scope.allowsPending(p.TaskID) {
+			writeErr(w, 403, "you do not have access to this approval")
+			return
+		}
+	}
 	// On a target request "allowed" pins the addresses the request displayed.
 	// Every human decision records who took it and from where.
 	if err := s.m.interceptor.Decide(id, req.Decision == "allowed", s.approver(r), clientIP(r, s.trustedProxies)); err != nil {
@@ -470,10 +502,24 @@ func (s *Server) interceptBatchDecide(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	approver, addr := s.approver(r), clientIP(r, s.trustedProxies)
+	scope := s.requestTaskScope(r) // a 'user' may decide only its own / group (and shared chat) approvals
 	results := make([]batchDecideResult, 0, len(ids))
 	decided := 0
 	for _, id := range ids {
 		res := batchDecideResult{ID: id, OK: true}
+		if scope.restricted() {
+			p, err := s.m.PG().GetInterceptPending(id)
+			if err != nil {
+				res.OK, res.Error = false, err.Error()
+				results = append(results, res)
+				continue
+			}
+			if p == nil || !scope.allowsPending(p.TaskID) {
+				res.OK, res.Error = false, "you do not have access to this approval"
+				results = append(results, res)
+				continue
+			}
+		}
 		if err := s.m.interceptor.Decide(id, req.Decision == "allowed", approver, addr); err != nil {
 			res.OK, res.Error = false, err.Error()
 		} else {
@@ -846,6 +892,10 @@ func (s *Server) interceptDetail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
+	if !s.requestTaskScope(r).allowsPending(detail.TaskID) {
+		writeErr(w, 403, "you do not have access to this approval")
+		return
+	}
 	// The "always allow" button label: the prefix the endpoint would allow,
 	// derived here so the UI never parses the command.
 	out := struct {
@@ -870,6 +920,21 @@ func (s *Server) interceptExecution(w http.ResponseWriter, r *http.Request) {
 	if !ok || id <= 0 {
 		writeErr(w, 400, "bad approval id")
 		return
+	}
+	if scope := s.requestTaskScope(r); scope.restricted() {
+		p, err := pg.GetInterceptPending(id)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if p == nil {
+			writeErr(w, 404, "not found")
+			return
+		}
+		if !scope.allowsPending(p.TaskID) {
+			writeErr(w, 403, "you do not have access to this approval")
+			return
+		}
 	}
 	target, err := pg.GetInterceptExecution(id)
 	if errors.Is(err, db.ErrInterceptTaskDeleted) || errors.Is(err, db.ErrInterceptSessionDeleted) {

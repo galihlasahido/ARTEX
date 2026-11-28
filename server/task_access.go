@@ -210,6 +210,80 @@ func (s *Server) accessibleFindingIDs(r *http.Request, ids []int64) []int64 {
 	return out
 }
 
+// taskScope is a caller's set of accessible task ids, computed once per request.
+// Operator-data pages (approvals, tool execution, LLM records) list rows across
+// every task; a non-admin may see only the rows of tasks it owns or shares a
+// group with, so these handlers narrow their queries through a taskScope rather
+// than a group lookup per row. GroupsForUser is read once here.
+type taskScope struct {
+	admin bool
+	ids   map[string]bool // accessible task ids (empty for an admin — admin short-circuits)
+	exps  map[int64]bool  // the same tasks' exploration ids (for command/tool-execution scoping)
+}
+
+// requestTaskScope builds the caller's task scope. An absent identity is treated
+// as a restricted caller with no accessible tasks (fail closed).
+func (s *Server) requestTaskScope(r *http.Request) taskScope {
+	p, ok := identityFrom(r.Context())
+	if !ok {
+		return taskScope{ids: map[string]bool{}, exps: map[int64]bool{}}
+	}
+	if p.admin() {
+		return taskScope{admin: true}
+	}
+	gids, _ := s.m.PG().GroupsForUser(p.username)
+	groups := make(map[int64]bool, len(gids))
+	for _, g := range gids {
+		groups[g] = true
+	}
+	ids := map[string]bool{}
+	exps := map[int64]bool{}
+	for _, t := range s.m.List() {
+		own := t.Owner != "" && strings.EqualFold(t.Owner, p.username)
+		if !own {
+			if gid := t.groupID(); gid == nil || !groups[*gid] {
+				continue
+			}
+		}
+		ids[t.ID] = true
+		exps[t.ExpID] = true
+	}
+	return taskScope{ids: ids, exps: exps}
+}
+
+// restricted reports whether the caller is narrowed to a subset of tasks.
+func (sc taskScope) restricted() bool { return !sc.admin }
+
+// allowsTask reports whether the caller may see data belonging to task id.
+func (sc taskScope) allowsTask(id string) bool { return sc.admin || sc.ids[id] }
+
+// allowsPending reports whether the caller may see an approval row. A nil
+// task_id is a conversation (chat) approval: conversations carry no owner, so —
+// like the chat page itself — these stay visible to every authenticated
+// operator. Task-originated approvals are scoped to the caller's tasks.
+func (sc taskScope) allowsPending(taskID *string) bool {
+	return sc.admin || taskID == nil || sc.ids[*taskID]
+}
+
+// taskIDList returns the accessible task ids (unordered); empty for a restricted
+// caller with no tasks.
+func (sc taskScope) taskIDList() []string {
+	out := make([]string, 0, len(sc.ids))
+	for id := range sc.ids {
+		out = append(out, id)
+	}
+	return out
+}
+
+// expIDList returns the accessible tasks' exploration ids (unordered).
+func (sc taskScope) expIDList() []int64 {
+	out := make([]int64, 0, len(sc.exps))
+	for id := range sc.exps {
+		out = append(out, id)
+	}
+	return out
+}
+
 // accessibleTasks filters a task list to those the principal may access.
 func (s *Server) accessibleTasks(p principal, tasks []*Task) []*Task {
 	if p.admin() {

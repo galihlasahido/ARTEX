@@ -228,7 +228,10 @@ var adminPatterns = map[string]bool{
 	"PUT /api/intercept/rules/{id}":         true,
 	"PUT /api/intercept/judge":              true,
 	"PUT /api/intercept/tool-config":        true,
-	"PUT /api/target-gate/exemptions":       true,
+	// always-allow creates a global argv allow rule and invalidates the
+	// interceptor, so it is Interception Rules state, not a per-request decision.
+	"POST /api/intercept/pending/{id}/always-allow": true,
+	"PUT /api/target-gate/exemptions":               true,
 	// Asset interception (System > Asset Interception).
 	"POST /api/asset-intercept/rules":             true,
 	"PUT /api/asset-intercept/rules/{id}":         true,
