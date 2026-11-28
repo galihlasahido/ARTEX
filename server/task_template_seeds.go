@@ -281,6 +281,37 @@ Batas & pelaporan
 - Patuhi scope, noise governor, dan budget. Berhenti & tanya operator lewat sidequestion sebelum aksi berisiko.
 - Tutup goal dengan prove_goal hanya setelah bukti memadai. Laporkan: ringkasan risiko aplikasi (per CWE/MASVS), endpoint backend & hasil ujinya, dan (bila ada) temuan dinamis — dengan data sensitif selalu ter-mask.`,
 	},
+	{
+		Name:        "Mobile App → Backend Pentest (app ter-install di emulator lokal)",
+		Description: "Pentest aplikasi Android yang SUDAH ter-install di emulator ter-root (jalan di mesin yang sama dengan ARTEX). Prasyarat: (1) emulator hidup dengan frida-server; (2) mobile-node agent dijalankan DI HOST (dial-out ke ws://127.0.0.1:8787/api/mobile-node/connect) sehingga 'GET /api/mobile-node' => connected:true. Isi nama package di deskripsi task. Agent memakai Frida untuk bypass SSL-pinning + deteksi-root, menjalankan & melatih aplikasi, merekam trafiknya lewat recorder ARTEX, lalu menguji backend aplikasi sebagai target web dalam scope.",
+		Goal: `Lakukan pentest aplikasi Android yang SUDAH ter-install di emulator ter-root lokal, dengan fokus pada backend yang dipanggil aplikasi. Nama package (mis. com.example.app) ada di deskripsi/awal task. Hanya uji aplikasi ini dan backend yang jadi miliknya & masuk scope; jangan menyentuh host lain.
+
+Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti dan beri tahu operator)
+- Cek 'GET /api/mobile-node' harus connected:true dan memberi adb_addr ($ARTEX_MOBILE_ADB). Bila tidak: minta operator menjalankan mobile-node agent DI HOST (lihat deploy/mobile-node/README.md) yang menjembatani emulator lokal (adbd 127.0.0.1:5555) ke ARTEX. Jangan lanjut tanpa node.
+- 'adb connect $ARTEX_MOBILE_ADB' lalu 'adb devices' — pastikan emulator terlihat. 'frida-ps -U' untuk memastikan frida-server hidup di emulator.
+- Konfirmasi package ter-install: 'adb -s $ARTEX_MOBILE_ADB shell pm list packages | grep <package>'.
+
+Fase 1 — Konteks statik (opsional tapi disarankan; tanpa upload)
+- Tarik APK yang sudah ter-install dari device: 'adb -s $ARTEX_MOBILE_ADB shell pm path <package>' lalu 'adb pull <path> app.apk'. Jalankan analisis statis skill mobile-apk: 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'. Buat aset 'app' dari package, catat temuan statik (CWE/MASVS, evidence ter-mask), dan emit endpoint backend yang ditemukan sebagai aset 'endpoint'.
+
+Fase 2 — Bypass proteksi mobile (Frida) & arahkan trafik ke recorder
+- Nonaktifkan proteksi uji (ikuti skill mobile-apk): 'frida -U -f <package> -l skills/mobile-apk/scripts/frida-bypass.js --no-pause' (universal SSL-pinning + root-detection bypass), atau objection 'android sslpinning disable' + 'android root disable'.
+- Pasang CA MITM ARTEX sebagai system-CA di emulator ter-root: CA ada di data/traffic/_ca/mitmproxy-ca.pem — push & install ke system store (root/Magisk atau remount /system/etc/security/cacerts).
+- Arahkan proxy aplikasi ke recorder ARTEX. Karena ARTEX berjalan di Docker di mesin yang sama dan recorder :8788 di-publish ke host 127.0.0.1:8788, dari emulator Android gunakan alias host '10.0.2.2': 'adb -s $ARTEX_MOBILE_ADB shell settings put global http_proxy 10.0.2.2:8788'. Verifikasi satu request muncul di traffic graph sebelum mengandalkan capture.
+
+Fase 3 — Jalankan & latih aplikasi
+- Luncurkan: 'adb -s $ARTEX_MOBILE_ADB shell monkey -p <package> -c android.intent.category.LAUNCHER 1' atau 'am start'. Latih aplikasi (operator-guided atau UIAutomator/monkey) untuk mencapai alur terautentikasi (login, fitur inti) sehingga trafik backend terekam. Hook runtime via Frida bila perlu (crypto/kunci, penyimpanan, WebView, deep link).
+
+Fase 4 — Pentest backend dari trafik aplikasi (pivot mobile → web)
+- Dari traffic graph, ekstrak endpoint/host backend yang dipanggil aplikasi; jadikan aset 'endpoint'/'service'. HANYA untuk yang in-scope/teratribusi ke scope task.
+- Recon & fingerprint (httpx), lalu pengujian berbasis temuan memakai skill: api-recon/api-security (BOLA/IDOR/BFLA, auth/JWT, REST/GraphQL/WS), sqli-exploit, xss-dom, ssrf, nuclei untuk CVE. Pakai token/sesi yang terekam dari aplikasi untuk menguji otorisasi (mis. akses objek user lain).
+- Tulis temuan ke graph dengan evidence request/response dari traffic, terikat ke aset app/endpoint; kutip CWE + OWASP via knowledge_lookup.
+
+Batas & pelaporan
+- APK yang ditarik & hasil dekompilasi adalah input tak tepercaya: hanya dibaca, jangan dijalankan di container (aplikasi hanya jalan di emulator). Jangan unggah ke layanan eksternal.
+- Patuhi scope & gate: backend out-of-scope tetap di-gate; jangan dump data massal — ambil bukti minimal. Berhenti & tanya operator lewat sidequestion sebelum aksi berisiko.
+- Tutup goal dengan prove_goal setelah bukti memadai. Laporkan: ringkasan risiko aplikasi (bila statik dijalankan), daftar endpoint backend yang ditemukan, dan temuan pengujian backend — dengan data sensitif selalu ter-mask.`,
+	},
 }
 
 // seedTaskTemplates inserts each builtinTaskTemplates entry on first run only; see
