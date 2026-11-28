@@ -265,6 +265,19 @@ func (sc taskScope) allowsPending(taskID *string) bool {
 	return sc.admin || taskID == nil || sc.ids[*taskID]
 }
 
+// allowsOptionalTask reports whether the caller may see a row tied to taskID,
+// where an empty id means the row has no owning task (chat/system) and stays
+// shared, like chat approvals.
+func (sc taskScope) allowsOptionalTask(taskID string) bool {
+	return sc.admin || taskID == "" || sc.ids[taskID]
+}
+
+// dbScope projects the request scope onto the db layer for cross-task operator
+// listings (tool executions, LLM records).
+func (sc taskScope) dbScope() db.Scope {
+	return db.Scope{Restrict: sc.restricted(), ExpIDs: sc.expIDList(), TaskIDs: sc.taskIDList()}
+}
+
 // taskIDList returns the accessible task ids (unordered); empty for a restricted
 // caller with no tasks.
 func (sc taskScope) taskIDList() []string {
