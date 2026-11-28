@@ -609,6 +609,18 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_id BIGINT REFERENCES task_groups(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS tasks_owner_idx ON tasks (owner);
 CREATE INDEX IF NOT EXISTS tasks_group_idx ON tasks (group_id);
+-- Company & conversation ownership (see 0019_company_owner.sql): each company is
+-- owned by its creator; a 'user' sees only the companies it owns or shares via a
+-- task group, and the assets/traffic/tasks under them. nkey is unique per owner,
+-- not globally, so two users may keep same-named clients. Conversations (chat)
+-- are private to their creator. Existing rows backfill to the ARTEX bootstrap.
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS group_id BIGINT REFERENCES task_groups(id) ON DELETE SET NULL;
+UPDATE companies SET owner = 'ARTEX' WHERE owner = '';
+ALTER TABLE companies DROP CONSTRAINT IF EXISTS companies_nkey_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_companies_owner_nkey ON companies (owner, nkey);
+CREATE INDEX IF NOT EXISTS companies_owner_idx ON companies (owner);
+CREATE INDEX IF NOT EXISTS companies_group_idx ON companies (group_id);
 -- queued_at makes admission FIFO reflect the actual enqueue order rather than the
 -- task creation order. queue_mode distinguishes first bootstrap from resuming an
 -- exploration that already owns goals/history.
@@ -1044,6 +1056,12 @@ CREATE TABLE IF NOT EXISTS conversations (
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
 -- Approval gate for asset targets, opt-in per conversation (a chat has no task). false (default) = no gate.
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS target_gate BOOLEAN NOT NULL DEFAULT false;
+-- Conversation ownership (see 0019_company_owner.sql): chat is private to its
+-- creator so a user's chat and its tool/LLM traffic stay their own. Backfill to
+-- the ARTEX bootstrap so existing chats keep working.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
+UPDATE conversations SET owner = 'ARTEX' WHERE owner = '';
+CREATE INDEX IF NOT EXISTS conversations_owner_idx ON conversations (owner);
 CREATE INDEX IF NOT EXISTS idx_conversations_llm_profile ON conversations(llm_profile_id) WHERE llm_profile_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_pinned ON conversations(pinned_at DESC) WHERE pinned_at IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_conversations_upd ON conversations;

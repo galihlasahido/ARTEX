@@ -124,11 +124,11 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 	defer d.Close()
 
 	stamp := time.Now().UnixNano()
-	explicitCompany, _, err := cs.UpsertCompany(fmt.Sprintf("Explicit Attribution %d", stamp), "")
+	explicitCompany, _, err := cs.UpsertCompany(fmt.Sprintf("Explicit Attribution %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	autoCompany, _, err := cs.UpsertCompany(fmt.Sprintf("Automatic Attribution %d", stamp), "")
+	autoCompany, _, err := cs.UpsertCompany(fmt.Sprintf("Automatic Attribution %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestCompanyICPAttribution(t *testing.T) {
 	}
 	cs := d.Companies()
 	as := d.Assets()
-	companyID, _, err := cs.UpsertCompany(fmt.Sprintf("ICP Scope Co %d", suffix), "")
+	companyID, _, err := cs.UpsertCompany(fmt.Sprintf("ICP Scope Co %d", suffix), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	ipOut := "203.0.113.9"
 	outDomain := fmt.Sprintf("other%s.net", uniq)
 
-	cid, _, err = cs.UpsertCompany(fmt.Sprintf("ScopeCo %s", uniq), "")
+	cid, _, err = cs.UpsertCompany(fmt.Sprintf("ScopeCo %s", uniq), "", "ARTEX")
 	if err != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}
@@ -470,7 +470,7 @@ func TestCompanyScopeWildcardAttribution(t *testing.T) {
 
 	uniq := fmt.Sprintf("%d%d", time.Now().UnixNano(), rand.Uint32())
 	root := fmt.Sprintf("wildcardtest%s.com", uniq)
-	cid, _, err = cs.UpsertCompany(fmt.Sprintf("WildcardCo %s", uniq), "")
+	cid, _, err = cs.UpsertCompany(fmt.Sprintf("WildcardCo %s", uniq), "", "ARTEX")
 	if err != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}

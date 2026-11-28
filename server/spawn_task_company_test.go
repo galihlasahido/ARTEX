@@ -37,7 +37,7 @@ func TestSpawnTaskCompanyIDsScopeAndFilter(t *testing.T) {
 	}
 
 	// 2. Create two companies; acme has a declared domain scope.
-	acmeID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope("spawn-acme", "", []db.ScopeInput{
+	acmeID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope("spawn-acme", "", "ARTEX", []db.ScopeInput{
 		{Kind: "domain", Value: "acme.example.test"},
 	}, "test")
 	if err != nil {
@@ -45,7 +45,7 @@ func TestSpawnTaskCompanyIDsScopeAndFilter(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.pg.Companies().DeleteCompany(acmeID) })
 
-	otherID, _, err := m.pg.Companies().UpsertCompany("spawn-other", "")
+	otherID, _, err := m.pg.Companies().UpsertCompany("spawn-other", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

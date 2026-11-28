@@ -440,7 +440,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			if strings.TrimSpace(a.Company) == "" {
 				return actool.Errorf("company must not be empty"), nil
 			}
-			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo)
+			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo, t.companyOwner())
 			if err != nil {
 				return actool.Errorf("failed to create/get company: " + err.Error()), nil
 			}
@@ -640,7 +640,7 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 				Search string `json:"search"`
 			}
 			_ = json.Unmarshal(in, &a)
-			cos, err := t.cs.ListCompanies()
+			cos, err := t.cs.ListCompanies(db.CompanyAccess{Owner: t.companyOwner()})
 			if err != nil {
 				return actool.Errorf("failed to query companies: " + err.Error()), nil
 			}

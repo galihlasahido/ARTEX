@@ -149,6 +149,17 @@ func (s *AssetStore) AddAutoScope(taskID int64, assetType, domain, rawURL, ip st
 	return nil
 }
 
+// TaskOwner returns the owning username of a task (empty when unknown), so a
+// company referenced by name resolves within that user's company namespace.
+func (s *AssetStore) TaskOwner(taskID int64) (string, error) {
+	var owner string
+	err := s.db.QueryRow(`SELECT COALESCE(owner,'') FROM tasks WHERE id = $1`, taskID).Scan(&owner)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return owner, err
+}
+
 // AddAgentScope parses a (kind,value) pair and records it as task scope.
 // source is "agent" when called from an LLM tool, "manual" from the UI.
 // company: value = company name or id (must already exist). root_domain/subdomain:
@@ -175,7 +186,13 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 		if id, e := strconv.ParseInt(value, 10, 64); e == nil {
 			comp, err = s.company.GetCompany(id)
 		} else {
-			comp, err = s.company.GetCompanyByName(value)
+			// nkey is unique per owner, so a name resolves within the task owner's
+			// companies (the user the agent acts for).
+			owner, oerr := s.TaskOwner(taskID)
+			if oerr != nil {
+				return ts, oerr
+			}
+			comp, err = s.company.GetCompanyByName(value, owner)
 		}
 		if err != nil {
 			return ts, err

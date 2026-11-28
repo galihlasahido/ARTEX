@@ -691,7 +691,7 @@ func TestQueryByCompany(t *testing.T) {
 	d, av2, cs := testSetup(t)
 	defer d.Close()
 
-	companyID, _, err := cs.UpsertCompany("QueryByCompanyCorp", "")
+	companyID, _, err := cs.UpsertCompany("QueryByCompanyCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -746,7 +746,7 @@ func TestQueryByCompanyPaging(t *testing.T) {
 	d, av2, cs := testSetup(t)
 	defer d.Close()
 
-	companyID, _, err := cs.UpsertCompany("QueryByCompanyPagingCorp", "")
+	companyID, _, err := cs.UpsertCompany("QueryByCompanyPagingCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +821,7 @@ func TestCountsByTypeForCompany(t *testing.T) {
 	d, av2, cs := testSetup(t)
 	defer d.Close()
 
-	companyID, _, err := cs.UpsertCompany("CountScopeCorp", "")
+	companyID, _, err := cs.UpsertCompany("CountScopeCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -857,7 +857,7 @@ func TestCompanyAttributionAtInsertTime(t *testing.T) {
 	d, av2, cs := testSetup(t)
 	defer d.Close()
 
-	companyID, _, err := cs.UpsertCompany("InsertAttrCorp", "")
+	companyID, _, err := cs.UpsertCompany("InsertAttrCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

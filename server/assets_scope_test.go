@@ -45,7 +45,7 @@ func TestCreateCompanyRejectsNormalizedDuplicateWithoutChangingScope(t *testing.
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("HTTP Strict Company %d", stamp)
-	companyID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope(name, "", []db.ScopeInput{
+	companyID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope(name, "", "ARTEX", []db.ScopeInput{
 		{Kind: "domain", Value: fmt.Sprintf("existing-%d.example", stamp)},
 	}, "test")
 	if err != nil {
@@ -84,7 +84,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	defer m.Close()
 
 	companyID, _, err := m.pg.Companies().UpsertCompany(
-		fmt.Sprintf("Delete Company DTO %d", time.Now().UnixNano()), "",
+		fmt.Sprintf("Delete Company DTO %d", time.Now().UnixNano()), "", "ARTEX",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 	s := &Server{m: m}
 
 	companyID, _, err := m.pg.Companies().UpsertCompany(
-		fmt.Sprintf("Delete JSON Company %d", time.Now().UnixNano()), "",
+		fmt.Sprintf("Delete JSON Company %d", time.Now().UnixNano()), "", "ARTEX",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +361,7 @@ func TestListTasksFiltersByCompany(t *testing.T) {
 	stamp := time.Now().UnixNano()
 	var companies []int64
 	for _, name := range []string{"List Tasks A", "List Tasks B"} {
-		id, _, err := m.pg.Companies().UpsertCompany(fmt.Sprintf("%s %d", name, stamp), "")
+		id, _, err := m.pg.Companies().UpsertCompany(fmt.Sprintf("%s %d", name, stamp), "", "ARTEX")
 		if err != nil {
 			t.Fatal(err)
 		}

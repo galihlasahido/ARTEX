@@ -310,7 +310,7 @@ func (s *Server) syncSSRun(w http.ResponseWriter, r *http.Request) {
 				if perr != nil {
 					warnings = append(warnings, fmt.Sprintf("failed to fetch details of project %s: %v", target, perr))
 				} else if name != "" {
-					cid, cerr := cs.UpsertByName(name)
+					cid, cerr := cs.UpsertByName(name, requestOwner(r))
 					if cerr != nil {
 						warnings = append(warnings, fmt.Sprintf("failed to create company %s: %v", name, cerr))
 					} else {

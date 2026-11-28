@@ -102,12 +102,12 @@ func TestTaskLessonsUsesTaskScopeAndRanksCompanyFirst(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	cs := d.Companies()
-	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonCoA %d", stamp), "")
+	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonCoA %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupCompany(d, companyA) })
-	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonCoB %d", stamp), "")
+	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonCoB %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestExtractLessonsScopesSingleCompanyFromTaskScope(t *testing.T) {
 	t.Cleanup(func() { d.Close() })
 
 	stamp := time.Now().UnixNano()
-	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("LessonExtract %d", stamp), "")
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("LessonExtract %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,12 +279,12 @@ func TestExtractLessonsSkipsMultiCompanyTask(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	cs := d.Companies()
-	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonMultiA %d", stamp), "")
+	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonMultiA %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupCompany(d, companyA) })
-	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonMultiB %d", stamp), "")
+	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonMultiB %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1020,12 +1020,12 @@ func TestMultiCompanyExtractStillRetracts(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	cs := d.Companies()
-	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonRetractA %d", stamp), "")
+	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonRetractA %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupCompany(d, companyA) })
-	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonRetractB %d", stamp), "")
+	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonRetractB %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1082,12 +1082,12 @@ func TestMultiCompanyExtractKeepsUnchangedNegative(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	cs := d.Companies()
-	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonKeepNegA %d", stamp), "")
+	companyA, _, err := cs.UpsertCompany(fmt.Sprintf("LessonKeepNegA %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupCompany(d, companyA) })
-	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonKeepNegB %d", stamp), "")
+	companyB, _, err := cs.UpsertCompany(fmt.Sprintf("LessonKeepNegB %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
