@@ -26,11 +26,33 @@ MobSF. Design and rationale: `docs/mobile-apk-pentest.md`.
 
 ## Inputs
 
-The APK is uploaded into the task via the normal attachment upload
-(`POST /api/chat/upload?scope=task&id=<task id>`), so it lands in the agent's
-CWD under `uploads/`. Find it first with `ls uploads/*.apk` (fall back to a
-recursive `find . -name '*.apk'`). The app becomes an `app` asset keyed by its
-manifest package (bundle id).
+The APK comes from one of two sources — use whichever is available:
+
+**(a) Uploaded by the operator.** The attachment upload
+(`POST /api/chat/upload?scope=task&id=<task id>`) lands in the agent's CWD under
+`uploads/`. Find it with `ls uploads/*.apk` (fall back to `find . -name '*.apk'`).
+
+**(b) Pulled off a rooted emulator** (app already installed, no upload). Resolve
+its paths — a modern app is a *split install*, so `pm path` returns several:
+
+```sh
+adb -s "$ARTEX_MOBILE_ADB" shell pm path <package>   # package:/.../base.apk + split_config.*.apk
+mkdir -p splits
+for p in $(adb -s "$ARTEX_MOBILE_ADB" shell pm path <package> | tr -d '\r' | sed 's/package://'); do
+  adb -s "$ARTEX_MOBILE_ADB" pull "$p" splits/
+done
+```
+
+**Rebuild a split install into one analyzable APK** before scanning, so the
+static pass and jadx see all the DEX, resources and native libs together:
+
+```sh
+merge-apk splits app.apk          # APKEditor: base + split_config.* -> app.apk
+```
+
+A single `base.apk` needs no merge — use it directly. The APK is only
+read/unpacked here, never executed in the container. The app becomes an `app`
+asset keyed by its manifest package (bundle id).
 
 ## Phase 1 — Static analysis (always; offline)
 

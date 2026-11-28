@@ -291,8 +291,13 @@ Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti dan beri tahu op
 - 'adb connect $ARTEX_MOBILE_ADB' lalu 'adb devices' — pastikan emulator terlihat. 'frida-ps -U' untuk memastikan frida-server hidup di emulator.
 - Konfirmasi package ter-install: 'adb -s $ARTEX_MOBILE_ADB shell pm list packages | grep <package>'.
 
-Fase 1 — Konteks statik (opsional tapi disarankan; tanpa upload)
-- Tarik APK yang sudah ter-install dari device: 'adb -s $ARTEX_MOBILE_ADB shell pm path <package>' lalu 'adb pull <path> app.apk'. Jalankan analisis statis skill mobile-apk: 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'. Buat aset 'app' dari package, catat temuan statik (CWE/MASVS, evidence ter-mask), dan emit endpoint backend yang ditemukan sebagai aset 'endpoint'.
+Fase 1 — Analisis statik APK (disarankan; dua sumber APK)
+- SUMBER APK (pakai yang tersedia):
+  * (a) APK yang di-upload operator: ada di 'uploads/' pada run dir ini (mis. 'uploads/app.apk'). Pakai langsung.
+  * (b) Tarik dari emulator ter-install: 'adb -s $ARTEX_MOBILE_ADB shell pm path <package>' — bisa mengembalikan BANYAK path untuk split install (base.apk + split_config.*.apk / arsitektur/dpi/bahasa). Pull SEMUA ke satu folder: 'mkdir splits && for p in $(adb -s $ARTEX_MOBILE_ADB shell pm path <package> | sed "s/package://"); do adb -s $ARTEX_MOBILE_ADB pull "$p" splits/; done'.
+- REBUILD bila split: gabung jadi satu APK yang bisa dianalisis utuh — 'merge-apk splits app.apk' (APKEditor; menyatukan DEX, resource, dan lib native dari semua split). Bila hanya base.apk tunggal, pakai apa adanya.
+- ANALISIS (tools, APK hanya DIBACA/di-unpack, JANGAN dijalankan di container): 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json' (manifest/permission/pattern/secret). Untuk kedalaman: 'jadx -d jadx_out app.apk' (DEX→Java), 'apktool d app.apk -o decoded' (smali/resource), dan untuk lib native (.so; termasuk Flutter libapp.so / lib RASP) 'unzip -o app.apk "lib/*"'.
+- Buat aset 'app' dari package, catat temuan statik (CWE/MASVS, evidence ter-mask), dan emit endpoint backend yang ditemukan sebagai aset 'endpoint'.
 
 Fase 2 — Bypass proteksi mobile (Frida) & arahkan trafik ke recorder
 - PAKAI ULANG DULU: bila 'main/rasp-bypass/MANIFEST.md' (task ini) atau 'skills/mobile-rasp-bypass/proven/<app-id>/' sudah punya skrip yang works untuk versionCode sama, muat itu daripada menurunkan ulang.
@@ -327,7 +332,8 @@ Fase 0 — Prasyarat & koneksi (cek dulu; kalau gagal, berhenti & beri tahu oper
 Fase 1 — Baseline & identifikasi SDK proteksi (ukur dulu, jangan langsung patch)
 - PAKAI ULANG DULU (bypass itu bagian termahal; jangan diturunkan ulang): (a) cek 'main/rasp-bypass/MANIFEST.md' di task dir ini — bila run sebelumnya sudah menyimpan bypass yang works untuk versionCode yang sama, muat itu & lompat ke Fase 3/4; (b) cek 'skills/mobile-rasp-bypass/proven/<app-id>/' (baca-saja) untuk bypass tereview dengan versionCode cocok. Hanya turunkan ulang bila tak ada yang cocok atau versi app berubah.
 - Baseline tanpa hook: 'am start' / monkey, screenshot, 'adb logcat -d'. Catat APA tepatnya yang menolak (teks dialog / mati senyap / OOM / ANR).
-- Tarik APK ter-install ('pm path <package>' lalu 'adb pull') untuk konteks statik: 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'. Kenali SDK dari lib native & paket (SecIron=com.coralline.sea/libdatajar.so; DexGuard=paket 'o/'+lible5c.so/libm7afc.so; AppSealing=com.appsec.everisk/libAppGuard.so; RJSniffer=rjsniffer; Zimperium=com.zimperium). Buat aset 'app', catat temuan statik (CWE/MASVS, evidence ter-mask) + endpoint backend sebagai aset 'endpoint'.
+- Dapatkan APK (dua sumber): (a) APK yang di-upload operator di 'uploads/'; atau (b) tarik dari emulator — 'adb -s $ARTEX_MOBILE_ADB shell pm path <package>' (bisa BANYAK path = split install), pull SEMUA ke 'splits/'. Bila split, REBUILD jadi satu: 'merge-apk splits app.apk' (APKEditor menyatukan DEX+resource+lib native). APK hanya dibaca/di-unpack, JANGAN dijalankan di container.
+- Analisis statik (tools): 'python3 skills/mobile-apk/scripts/apkscan.py --apk app.apk --out apkscan.json'; perdalam dengan 'jadx -d jadx_out app.apk' + 'apktool d app.apk -o decoded'; lib native via 'unzip -o app.apk "lib/*"'. Kenali SDK dari lib native & paket (SecIron=com.coralline.sea/libdatajar.so; DexGuard=paket 'o/'+lible5c.so/libm7afc.so; AppSealing=com.appsec.everisk/libAppGuard.so; RJSniffer=rjsniffer; Zimperium=com.zimperium). Buat aset 'app', catat temuan statik (CWE/MASVS, evidence ter-mask) + endpoint backend sebagai aset 'endpoint'.
 - Tracer READ-ONLY dulu (skills/mobile-rasp-bypass/scripts/trace.js): lihat prop/file yang dibaca guard & dari modul mana. Jangan mengubah nilai apa pun di tahap ini.
 
 Fase 2 — Tembus proteksi via kanal verdict (skill mobile-rasp-bypass; layer 2, jangan melawan efek)

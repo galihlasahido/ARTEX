@@ -615,6 +615,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedFactSourceSchema()          // source enum on record_fact, added once per DB
 	s.refreshRecordFactContract()     // record_fact publishes the facts-only contract (one-time)
 	s.seedTaskScopeDescription()      // add_task_scope: current scope-aware wording replaces earlier seeded descriptions
+	s.seedNewTaskGateDefaults()       // "Confine new tasks to their scope" + "Automatic scan" defaults for a fresh install (set-if-unset)
 	// Note: pentest's default tool bindings need no migration — BuiltinToolSeeds already seeds
 	// list_assets/insert_assets/report_finding/list_findings/list_companies together with
 	// pentest at fresh initialization (no old DBs exist in this project, so no migration).
@@ -1075,6 +1076,36 @@ func (s *Server) seedCompanyScopeRebind() {
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedNewTaskGateDefaults establishes this deployment's preferred defaults for a
+// NEW task's scope gate and automatic scan, so a fresh install starts configured
+// instead of needing a trip to the Settings page:
+//   - "Confine new tasks to their scope" (target_gate_default) ON — out-of-scope
+//     targets are gated for approval; in-scope targets are auto-allowed.
+//   - "Automatic scan" (auto_approve_default) ON — in-scope tool-call asks are
+//     auto-approved so a scan runs unattended. The destructive-command deny rules
+//     and the out-of-scope gate still apply; this only removes the per-ask prompt
+//     for in-scope work. Flip it off in Settings to restore human-in-the-loop.
+//
+// Set-if-unset, so once a value exists — seeded here on first boot or set by the
+// operator afterwards — it is never overridden and a later manual toggle sticks.
+// The matching worker turn-cap default is seeded with the agent row in db.go.
+func (s *Server) seedNewTaskGateDefaults() {
+	for _, d := range []struct {
+		key string
+		on  bool
+	}{
+		{settingTargetGateDefault, true},
+		{settingAutoApproveDefault, true},
+	} {
+		if _, ok, _ := s.m.pg.GetSetting(d.key); ok {
+			continue // already set (seeded earlier or chosen by the operator) — leave it
+		}
+		if err := s.m.pg.SetBool(d.key, d.on); err != nil {
+			log.Printf("[defaults] seed %s=%v failed: %v", d.key, d.on, err)
+		}
+	}
 }
 
 // seedWorkerReadToolsUnbind strips the read-context tools off worker's default

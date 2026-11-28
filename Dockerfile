@@ -263,6 +263,12 @@ RUN set -eux; \
 # adb bridge, never anything in this container.
 ARG JADX_VERSION=1.5.0
 ARG JADX_SHA256=c5a713fa4800cbb9e6df85ced1bef95ba329040c95cb87d54465f108483e4ef9
+# APKEditor merges a split install (base.apk + split_config.*.apk, how modern apps
+# ship) back into ONE analyzable APK so the static pass and jadx see the whole
+# thing — the "rebuild" step after pulling an installed app off the emulator.
+# Arch-independent Java jar, pinned by digest like jadx.
+ARG APKEDITOR_VERSION=1.4.9
+ARG APKEDITOR_SHA256=a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
@@ -273,7 +279,15 @@ RUN set -eux; \
     if [ "$JADX_SHA256" != "$got" ]; then echo "jadx checksum mismatch: want $JADX_SHA256 got $got" >&2; exit 1; fi; \
     mkdir -p /opt/jadx; unzip -q /tmp/jadx.zip -d /opt/jadx; rm -f /tmp/jadx.zip; \
     ln -s /opt/jadx/bin/jadx /usr/local/bin/jadx; \
-    apktool --version; aapt version; apksigner --version; adb --version; jadx --version
+    curl -fsSL "https://github.com/REAndroid/APKEditor/releases/download/V${APKEDITOR_VERSION}/APKEditor-${APKEDITOR_VERSION}.jar" -o /opt/APKEditor.jar; \
+    got="$(sha256sum /opt/APKEditor.jar | cut -d' ' -f1)"; \
+    if [ "$APKEDITOR_SHA256" != "$got" ]; then echo "APKEditor checksum mismatch: want $APKEDITOR_SHA256 got $got" >&2; exit 1; fi; \
+    printf '#!/bin/sh\nexec java -jar /opt/APKEditor.jar "$@"\n' > /usr/local/bin/apkeditor; \
+    chmod 0755 /usr/local/bin/apkeditor; \
+    printf '#!/bin/sh\n# merge split APKs into one: merge-apk <dir-of-splits|base.apk> <out.apk>\nexec java -jar /opt/APKEditor.jar m -i "$1" -o "$2"\n' > /usr/local/bin/merge-apk; \
+    chmod 0755 /usr/local/bin/merge-apk; \
+    apktool --version; aapt version; apksigner --version; adb --version; jadx --version; \
+    test -s /opt/APKEditor.jar && apkeditor -version || true  # APKEditor prints its version then exits non-zero by design; jar integrity is already SHA-pinned above
 
 # Dynamic instrumentation (skills/mobile-apk phase 2, skills/mobile-rasp-bypass):
 # the frida CLIENT runs here and reaches frida-server on the EXTERNAL emulator via
