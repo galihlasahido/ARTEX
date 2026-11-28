@@ -2840,5 +2840,11 @@
   "e.g. Pentest team A": "例如：渗透测试 A 组",
   "Generate": "生成",
   "Hide": "隐藏",
-  "Show": "显示"
+  "Show": "显示",
+  "Mobile infrastructure": "移动基础设施",
+  "For a mobile pentest, the agent reaches ARTEX's own core, traffic recorder and adb — these are plumbing, not pentest targets, so the target gate keeps asking about them. Add them as target-gate exemptions so the agent is only gated on the real backend. Change the host if the emulator / adb runs on a different machine, then Add again.": "在移动渗透测试中，智能体会访问 ARTEX 自身的核心、流量记录器和 adb——这些是基础设施而非测试目标，因此目标门控会不断就其询问。将它们添加为目标门控豁免，使智能体仅在真实后端上受门控。若模拟器 / adb 运行在不同机器上，请修改主机后再次点击添加。",
+  "Emulator / ARTEX host": "模拟器 / ARTEX 主机",
+  "Add mobile infra": "添加移动基础设施",
+  "Mobile infra exempted from the target gate (host {host})": "移动基础设施已从目标门控豁免（主机 {host}）",
+  "Mobile infra exemptions removed": "已移除移动基础设施豁免"
 }
