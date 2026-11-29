@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -333,8 +334,8 @@ func (s *Server) approver(r *http.Request) string {
 	return jwtSubject(tok, s.jwtKey)
 }
 
-// extractToken reads the JWT from Authorization: Bearer header,
-// artex_token cookie, or ?token= query param (for SSE connections).
+// extractToken reads the JWT from Authorization: Bearer or the session cookie.
+// URLs must never carry reusable session credentials, including for SSE.
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
@@ -342,12 +343,12 @@ func extractToken(r *http.Request) string {
 	if c, err := r.Cookie("artex_token"); err == nil && c.Value != "" {
 		return c.Value
 	}
-	return r.URL.Query().Get("token")
+	return ""
 }
 
 // cookieAuthenticated reports whether extractToken takes the session from the
 // artex_token cookie. The browser attaches that cookie on its own, to requests
-// a foreign page makes as well; a bearer or query token is put there by the caller.
+// a foreign page makes as well; a bearer token is put there by the caller.
 func cookieAuthenticated(r *http.Request) bool {
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		return false
@@ -395,6 +396,29 @@ func hostWithPort(host, scheme string) string {
 		}
 	}
 	return strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// loopbackOrigin reports whether the Origin and the request target are both
+// loopback names, on any port. `next dev` serves the console on :3000 and opens
+// the live streams directly against the Go backend on :8787, which is a
+// cross-origin request that the strict same-origin policy refuses. Only cors()
+// uses this: sameOrigin() keeps its strict check for cookie-based writes.
+func loopbackOrigin(r *http.Request) bool {
+	o, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || o.Host == "" {
+		return false
+	}
+	target := url.URL{Host: r.Host}
+	return isLoopbackHost(o.Hostname()) && isLoopbackHost(target.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // requireAuth wraps h with JWT validation.

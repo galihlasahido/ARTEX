@@ -62,6 +62,12 @@ type Server struct {
 	chatBridges *chatBridgeRunner // inbound chat bridges (issue #5); nil without PostgreSQL
 	mobileNode  *mobileNodeHub    // remote mobile (emulator) node adb tunnel; always set
 
+	// browser is the shared Chromium the operator can watch and take over
+	// (sharedbrowser.go); nil when turned off (-shared-browser=false).
+	browser                  *sharedBrowser
+	sharedBrowserOn          bool
+	sharedBrowserLockTimeout time.Duration
+
 	setupMu    sync.Mutex
 	setupToken string // one-time token POST /api/auth/init requires; empty when none is active
 	// pwdVersion is auth.password_version, a counter. Zero means no password
@@ -287,7 +293,14 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			}
 			return a.TaskTimeoutWrapupMaxTurns, true
 		})
-		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.execPriv) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
+		if s.sharedBrowserOn {
+			s.browser = newSharedBrowser(ctx, sharedBrowserConfig{
+				ProfileDir:          filepath.Join(m.dir, sharedBrowserProfileDir),
+				Priv:                s.execPriv,
+				OperatorLockTimeout: s.sharedBrowserLockTimeout,
+			})
+		}
+		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.execPriv, s.browser) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
 		domainReg := s.buildDomainReg()
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
@@ -308,6 +321,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.chatBridges = newChatBridgeRunner(m.pg)
 		s.chatBridges.handlers = s.chatBridgeHandlers
 		go s.chatBridges.Run(s.ctx)
+		if m.interceptor != nil {
+			go s.runChatBridgeApprovals(s.ctx) // approval requests pushed with Allow/Block buttons
+		}
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.
@@ -784,6 +800,7 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerSideRoutes(mux)
+	s.registerSharedBrowserRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
@@ -1158,7 +1175,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
-	out := map[string]any{"ok": true, "service": "artex", "version": BuildVersion}
+	out := map[string]any{"ok": true, "service": "artex", "version": BuildVersion, "build": currentBuildInfo(BuildVersion, BuildCommit)}
 	// The web UI shows a banner on every page for a degraded isolation (isolation.go).
 	if s.isolation.Mode != "" {
 		out["isolation"] = s.isolation
@@ -3934,7 +3951,16 @@ func (s *Server) getTrafficExchange(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("[traffic] stream info for %s: %v", id, err)
 	}
-	writeJSON(w, 200, map[string]any{"req": req, "resp": resp, "stream_count": count, "stream_kind": kind})
+	// The bodies alone do not say which exchange they belong to or when it was
+	// captured; the benchmark's R2 check needs both to credit a finding that
+	// references this exchange.
+	out := map[string]any{"req": req, "resp": resp, "stream_count": count, "stream_kind": kind}
+	if meta, merr := tr.Meta(id); merr == nil {
+		out["id"], out["ts"] = meta.ID, meta.TS
+	} else {
+		log.Printf("[traffic] metadata for %s: %v", id, merr)
+	}
+	writeJSON(w, 200, out)
 }
 
 // getTrafficStream returns one page of a WebSocket/SSE exchange's messages in
@@ -5005,22 +5031,25 @@ func (s *Server) gc(w http.ResponseWriter, r *http.Request) {
 
 // --- utils ---
 
-// cors answers browser preflight only for the console's own origin. The API
-// previously sent Access-Control-Allow-Origin: * on every response; with no
+// cors answers browser preflight only for the console's own origin, plus the
+// loopback console that `next dev` serves on another port. The API previously
+// sent Access-Control-Allow-Origin: * on every response; with no
 // Allow-Credentials and a Content-Type-only allow-list that could not grant a
 // cross-origin session, but it was still the wrong default for an authenticated
-// API. sameOrigin is the same check requireAuth applies to cookie sessions.
+// API. The loopback exception only reflects a loopback Origin against a
+// loopback target, so a remote page cannot read the API through it. sameOrigin
+// is the same check requireAuth applies to cookie sessions and stays strict.
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		allowed := origin != "" && originMatchesRequest(r)
+		allowed := origin != "" && (originMatchesRequest(r) || loopbackOrigin(r))
 		if origin != "" {
 			w.Header().Add("Vary", "Origin")
 		}
 		if allowed {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Last-Event-ID")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(204)
 				return

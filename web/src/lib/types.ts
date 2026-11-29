@@ -951,6 +951,11 @@ export interface TrafficResp {
 
 // Full raw request/response of one exchange (lazy-loaded on row select).
 export interface TrafficDetail {
+  // Which exchange these bodies belong to, and when it was captured (Unix
+  // seconds). The benchmark's R2 check uses them to prove a finding references a
+  // capture from the run window.
+  id?: string;
+  ts?: number;
   req: string;
   resp: string;
   // WebSocket/SSE exchanges carry their messages separately (trafficStream);
@@ -1921,6 +1926,7 @@ export interface ChatBridge {
   config: Record<string, unknown>;
   allowed_chats: string[];
   allowed_users: string[];
+  share_text: boolean;
   secret_keys: string[];
   status: ChatBridgeStatus;
   updated_at?: string;
@@ -1944,4 +1950,54 @@ export interface LDAPConfig {
   start_tls: boolean;
   insecure_tls: boolean;
   default_role: "user" | "admin";
+}
+
+// ---- shared browser (Function → Browser; server/sharedbrowser.go) ----
+export interface SharedBrowserTab {
+  id: string;
+  url: string;
+  title: string;
+}
+
+export interface SharedBrowserStatus {
+  enabled: boolean;
+  running: boolean;
+  error?: string;
+  tabs: SharedBrowserTab[];
+  viewed: string;
+  // The operator holds control; the agent's browser tools wait.
+  operator: boolean;
+  // Label of the agent run driving the browser, empty when idle.
+  agent: string;
+  profile_scope?: string;
+  captcha?: { kind: string; url: string; since: string };
+  width: number;
+  height: number;
+}
+
+export type SharedBrowserAction =
+  | "take"
+  | "release"
+  | "select_tab"
+  | "goto"
+  | "back"
+  | "forward"
+  | "reload"
+  | "new_tab"
+  | "close_tab";
+
+export interface SharedBrowserInput {
+  kind: "mouse" | "wheel" | "key" | "text";
+  type?: string;
+  x?: number;
+  y?: number;
+  button?: "left" | "middle" | "right" | "none";
+  clickCount?: number;
+  deltaX?: number;
+  deltaY?: number;
+  modifiers?: number;
+  key?: string;
+  code?: string;
+  text?: string;
+  keyCode?: number;
 }

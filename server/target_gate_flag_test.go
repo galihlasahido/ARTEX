@@ -156,8 +156,10 @@ func TestTargetGateLiveSwitch(t *testing.T) {
 
 const gateTestGoal = "Probe the lab target at http://127.0.0.1:9/v1 for unauthenticated data exposure; record one record as evidence and stop."
 
-// The flag is set on the existing create path. Omitted means off, and a task
-// loaded from the database keeps what was stored.
+// The flag is set on the existing create path. An explicit value is honored;
+// omitted inherits the global default, which this deployment seeds on (see
+// seedNewTaskGateDefaults — "Confine new tasks to their scope"). A task loaded
+// from the database keeps what was stored.
 func TestCreateTaskAcceptsTargetGate(t *testing.T) {
 	g := newGateServer(t)
 	for _, tc := range []struct {
@@ -166,7 +168,7 @@ func TestCreateTaskAcceptsTargetGate(t *testing.T) {
 	}{
 		{`,"target_gate":true`, true},
 		{`,"target_gate":false`, false},
-		{``, false},
+		{``, true}, // omitted → seeded global default (confine on)
 	} {
 		code, body := g.do(t, "POST", "/api/tasks", `{"description":"gate create","goal":"`+gateTestGoal+`"`+tc.field+`}`)
 		id, _ := body["id"].(string)

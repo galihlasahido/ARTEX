@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
 // embedded migration is recorded with the SHA-256 of its file.
 func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 	t.Helper()
-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats"} {
+	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals"} {
 		var exists bool
 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -141,11 +141,15 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 		{8, "0008_traffic_evidence_rewrite_flag.sql"}, {9, "0009_llm_context.sql"}, {10, "0010_dashboard_usage_indexes.sql"},
 		{11, "0011_traffic_tamper_hooks.sql"}, {12, "0012_lesson_withdrawn.sql"},
 		{13, "0013_lesson_evidence_history.sql"}, {14, "0014_bedrock_gateway_profiles.sql"},
-		{15, "0015_chat_bridges.sql"}, {16, "0016_chat_bridge_access.sql"},
-		{17, "0017_users.sql"}, {18, "0018_task_access.sql"}, {19, "0019_company_owner.sql"},
-		{20, "0020_intercept_command_target.sql"}}
+		{15, "0015_chat_bridges.sql"},
+		{16, "0016_chat_bridge_access.sql"},
+		{17, "0017_legacy_fact_capture_provenance.sql"},
+		{18, "0018_chat_bridge_share_text.sql"},
+		{19, "0019_chat_bridge_approvals.sql"},
+		{20, "0020_users.sql"}, {21, "0021_task_access.sql"}, {22, "0022_company_owner.sql"},
+		{23, "0023_intercept_command_target.sql"}}
 	if len(applied) != len(want) {
-		t.Fatalf("schema_migrations = %+v, want versions 1 to 20", applied)
+		t.Fatalf("schema_migrations = %+v, want versions 1 to 23", applied)
 	}
 	for i, w := range want {
 		content, err := fs.ReadFile(migrationsFS(), w.name)
