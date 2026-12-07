@@ -98,6 +98,13 @@ type Server struct {
 	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
 	trustedProxies []netip.Prefix // ARTEX_TRUSTED_PROXIES; see clientIP
 
+	// userCache mirrors the users table for per-request session validation
+	// without a database hit (see principal.go). reloadUsers refreshes it at
+	// startup and after every user mutation; the bootstrap ARTEX admin is not a
+	// row here and is validated against the settings-based password version.
+	userMu    sync.RWMutex
+	userCache map[string]userRec
+
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
 	// free slots off the same snapshot and over-promote past the limit.
@@ -239,6 +246,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.initSetupToken()
 	s.loadPasswordVersion()
+	s.reloadUsers()
 	s.initSideQuestions()
 	// Circuit-breaker thresholds/cooldowns are hot parameters on the failure path; push the global retry policy to the Registry once at startup,
 	// and again on every policy save (saveLLMRetryPolicy).

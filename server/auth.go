@@ -183,27 +183,39 @@ const (
 	jwtAudience = "artex-api"
 )
 
-// sessionClaims carries the password version the token was signed under.
-// Two changes in the same second get different versions, so a cutoff based on
-// the issued-at second cannot leave the older token valid.
+// sessionClaims carries the password version the token was signed under and,
+// for display only, the role. Two changes in the same second get different
+// versions, so a cutoff based on the issued-at second cannot leave the older
+// token valid. The role claim is advisory: session() always derives
+// authorization from the server-side record, never from this field, so a
+// tampered role cannot escalate privilege.
 type sessionClaims struct {
-	Pwd int64 `json:"pwd"`
+	Pwd  int64  `json:"pwd"`
+	Role string `json:"role,omitempty"`
 	jwt.RegisteredClaims
 }
 
-// signJWT issues a 7-day HS256 token for user ARTEX at password version 0.
+// signJWT issues a 7-day HS256 token for the bootstrap admin at password version 0.
 func signJWT(key []byte) (string, error) {
 	return signJWTVersion(key, 0)
 }
 
-// signJWTVersion issues a 7-day HS256 token bound to a password version.
+// signJWTVersion issues a 7-day HS256 token for the bootstrap admin ARTEX bound
+// to a password version. Kept for tests and the ARTEX login path.
 func signJWTVersion(key []byte, version int64) (string, error) {
+	return signJWTUser(key, bootstrapAdmin, "", version)
+}
+
+// signJWTUser issues a 7-day HS256 token for username at role and pwd version,
+// carrying the iss/aud claims parseSessionJWT checks.
+func signJWTUser(key []byte, username, role string, version int64) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
-		Pwd: version,
+		Pwd:  version,
+		Role: role,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    jwtIssuer,
 			Audience:  jwt.ClaimStrings{jwtAudience},
-			Subject:   "ARTEX",
+			Subject:   username,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
@@ -245,14 +257,47 @@ func verifyJWT(tokenStr string, key []byte, version int64) bool {
 	return true
 }
 
-// sessionOK reports whether token is still a session for the password version
-// this process has loaded. A failed version read rejects every token until
-// login reads the counter again.
+// sessionOK reports whether token is a valid session for some active account.
 func (s *Server) sessionOK(token string) bool {
-	if s.pwdState.Load() == pwdUnreadable {
-		return false
+	_, ok := s.session(token)
+	return ok
+}
+
+// session validates token and returns who it acts as. The bootstrap admin
+// ARTEX is checked against the settings-based password version (a failed
+// version read rejects every token; version 0 accepts any valid token). Any
+// other subject must be an active row in the users table whose pwd_version
+// matches the token's claim; an unknown or inactive subject, or a stale
+// version, is rejected. Role always comes from the server-side record, never
+// the token, so a tampered role claim cannot escalate. The ARTEX path touches
+// only the atomic version state, never s.m, so a bare &Server{jwtKey} (as the
+// route tests use) resolves bootstrap sessions without a database.
+func (s *Server) session(token string) (principal, bool) {
+	claims, ok := parseSessionJWT(token, s.jwtKey)
+	if !ok {
+		return principal{}, false
 	}
-	return verifyJWT(token, s.jwtKey, s.pwdVersion.Load())
+	sub := claims.Subject
+	if sub == "" {
+		return principal{}, false
+	}
+	if strings.EqualFold(sub, bootstrapAdmin) {
+		if s.pwdState.Load() == pwdUnreadable {
+			return principal{}, false
+		}
+		if v := s.pwdVersion.Load(); v > 0 && claims.Pwd != v {
+			return principal{}, false
+		}
+		return principal{username: bootstrapAdmin, role: roleAdmin}, true
+	}
+	rec, found := s.lookupUser(sub)
+	if !found || !rec.active {
+		return principal{}, false
+	}
+	if claims.Pwd != rec.pwdVersion {
+		return principal{}, false
+	}
+	return principal{username: sub, role: rec.role}, true
 }
 
 func (s *Server) passwordHashKey() string {
@@ -377,11 +422,12 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			writeErr(w, 401, "Unauthorized")
 			return
 		}
-		if !s.sessionOK(tok) {
+		id, ok := s.session(tok)
+		if !ok {
 			writeErr(w, 401, "token is invalid or expired")
 			return
 		}
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, r.WithContext(withIdentity(r.Context(), id)))
 	})
 }
 
@@ -673,7 +719,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 400, "Invalid request format")
 		return
 	}
-	if req.Username != "ARTEX" {
+	if req.Username != bootstrapAdmin {
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
