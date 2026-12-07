@@ -56,7 +56,7 @@ func TestAgentScopeDoesNotGrantReadsUntilOperatorApproved(t *testing.T) {
 
 	// The same drift via a company row: it must not expose that company's
 	// lessons or company list to the task.
-	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("ScopeApproval %d", stamp), "")
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("ScopeApproval %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

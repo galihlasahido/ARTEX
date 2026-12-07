@@ -278,6 +278,19 @@ func (t *ToolSet) SetFactTraffic(FactTrafficLookup) {}
 // dual-write to the standalone findings table (which survives task deletion).
 func (t *ToolSet) SetTaskID(id int64) { t.taskID = id }
 
+// companyOwner is the user that companies created or listed by this run belong
+// to: the task owner, or the ARTEX bootstrap when there is no task context
+// (chat / orchestrator). Companies are namespaced per owner (nkey is unique per
+// owner), so attribution and lookup must agree on the owner.
+func (t *ToolSet) companyOwner() string {
+	if t.as != nil && t.taskID > 0 {
+		if owner, err := t.as.TaskOwner(t.taskID); err == nil && owner != "" {
+			return owner
+		}
+	}
+	return "ARTEX"
+}
+
 // SetStatefulGuard wires the per-engine stateful target guard so graph_overview
 // and lease_status can inspect live per-host mutation leases for this task.
 func (t *ToolSet) SetStatefulGuard(g *intercept.StatefulTargetGuard) { t.statefulGuard = g }

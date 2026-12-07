@@ -148,7 +148,7 @@ func TestTaskTargetGateDefaultsOnWhenScoped(t *testing.T) {
 
 	// Task scoped with CompanyIDs defaults ON.
 	compName := fmt.Sprintf("Scoped Target Gate Co %d", time.Now().UnixNano())
-	compID, _, _, _, _, err := d.Companies().CreateCompanyWithScope(compName, "", []ScopeInput{{Kind: "domain", Value: "co.example.test"}}, "test", true)
+	compID, _, _, _, _, err := d.Companies().CreateCompanyWithScope(compName, "", "ARTEX", []ScopeInput{{Kind: "domain", Value: "co.example.test"}}, "test", true)
 	if err != nil {
 		t.Fatal(err)
 	}

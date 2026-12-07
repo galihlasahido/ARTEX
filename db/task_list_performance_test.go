@@ -27,7 +27,7 @@ func TestListTasksBulkHydratesTaskContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupErr(t, "source task", d.DeleteTask(source.ID)) })
-	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Bulk List Company %d", stamp), "")
+	companyID, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Bulk List Company %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

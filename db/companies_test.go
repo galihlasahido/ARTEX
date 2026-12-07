@@ -22,7 +22,7 @@ func TestCompanyUpsertAndGet(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, created, err := cs.UpsertCompany("Test Corp", "https://example.com/logo.png")
+	id, created, err := cs.UpsertCompany("Test Corp", "https://example.com/logo.png", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestCompanyUpsertAndGet(t *testing.T) {
 	}
 
 	// duplicate: same nkey, should not create new
-	id2, created2, err := cs.UpsertCompany("Test Corp", "")
+	id2, created2, err := cs.UpsertCompany("Test Corp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestCompanyUpsertAndGet(t *testing.T) {
 	}
 
 	// GetCompanyByName
-	c2, err := cs.GetCompanyByName("test corp") // normalised
+	c2, err := cs.GetCompanyByName("test corp", "ARTEX") // normalised
 	if err != nil || c2 == nil {
 		t.Fatalf("GetCompanyByName: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestCreateCompanyWithScopeRejectsNormalizedDuplicate(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("Strict Company %d", stamp)
-	id, added, _, _, validationErrors, err := cs.CreateCompanyWithScope(name, "", []ScopeInput{
+	id, added, _, _, validationErrors, err := cs.CreateCompanyWithScope(name, "", "ARTEX", []ScopeInput{
 		{Kind: "domain", Value: fmt.Sprintf("strict-%d.example", stamp)},
 	}, "test", true)
 	if err != nil {
@@ -84,7 +84,7 @@ func TestCreateCompanyWithScopeRejectsNormalizedDuplicate(t *testing.T) {
 
 	_, _, _, _, _, err = cs.CreateCompanyWithScope(
 		"  "+strings.ToUpper(strings.ReplaceAll(name, " ", "   "))+"  ",
-		"",
+		"", "ARTEX",
 		[]ScopeInput{{Kind: "domain", Value: fmt.Sprintf("replacement-%d.example", stamp)}},
 		"test",
 		true,
@@ -110,13 +110,13 @@ func TestCreateCompanyWithScopeRollsBackOnScopeWriteFailure(t *testing.T) {
 	cs := d.Companies()
 
 	name := fmt.Sprintf("Atomic Create %d", time.Now().UnixNano())
-	_, _, _, _, _, err = cs.CreateCompanyWithScope(name, "", []ScopeInput{
+	_, _, _, _, _, err = cs.CreateCompanyWithScope(name, "", "ARTEX", []ScopeInput{
 		{Kind: "keyword", Value: "invalid\x00postgres-text"},
 	}, "test", true)
 	if err == nil {
 		t.Fatal("expected scope database write to fail")
 	}
-	company, getErr := cs.GetCompanyByName(name)
+	company, getErr := cs.GetCompanyByName(name, "ARTEX")
 	if getErr != nil {
 		t.Fatal(getErr)
 	}
@@ -134,7 +134,7 @@ func TestCompanyScope(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, _, err := cs.UpsertCompany("ScopeTestCorp", "")
+	id, _, err := cs.UpsertCompany("ScopeTestCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestCompanyScopeInvalid(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, _, err := cs.UpsertCompany("InvalidScopeCorp", "")
+	id, _, err := cs.UpsertCompany("InvalidScopeCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestResolveCompany(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, _, err := cs.UpsertCompany("ResolveCorp", "")
+	id, _, err := cs.UpsertCompany("ResolveCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestUpdateScope(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, _, err := cs.UpsertCompany("UpdateScopeCorp", "")
+	id, _, err := cs.UpsertCompany("UpdateScopeCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestUpdateScopeRollsBackOnInsertFailure(t *testing.T) {
 	cs := d.Companies()
 
 	name := fmt.Sprintf("Atomic Scope Update %d", time.Now().UnixNano())
-	id, _, err := cs.UpsertCompany(name, "")
+	id, _, err := cs.UpsertCompany(name, "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestDeleteCompany(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, _, err := cs.UpsertCompany("DeleteMeCorp", "")
+	id, _, err := cs.UpsertCompany("DeleteMeCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestDeleteCompanyWithAssetsDeletesBoth(t *testing.T) {
 	cs := d.Companies()
 
 	stamp := time.Now().UnixNano()
-	id, _, err := cs.UpsertCompany(fmt.Sprintf("Delete Assets Company %d", stamp), "")
+	id, _, err := cs.UpsertCompany(fmt.Sprintf("Delete Assets Company %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestRecomputeAttribution(t *testing.T) {
 	cs := d.Companies()
 	as := d.Assets()
 
-	id, _, err := cs.UpsertCompany("AttributeTestCorp", "")
+	id, _, err := cs.UpsertCompany("AttributeTestCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,13 +439,13 @@ func TestListCompanies(t *testing.T) {
 	defer d.Close()
 	cs := d.Companies()
 
-	id, _, err := cs.UpsertCompany("ListTestCorp", "")
+	id, _, err := cs.UpsertCompany("ListTestCorp", "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanupCompany(d, id)
 
-	companies, err := cs.ListCompanies()
+	companies, err := cs.ListCompanies(CompanyAccess{Admin: true})
 	if err != nil {
 		t.Fatal(err)
 	}

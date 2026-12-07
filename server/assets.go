@@ -107,7 +107,7 @@ func (s *Server) listCompanies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "database unavailable")
 		return
 	}
-	companies, err := cs.ListCompanies()
+	companies, err := cs.ListCompanies(s.companyAccess(r)) // a 'user' sees only its own / group companies
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -143,7 +143,7 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Operator API: the rules are an operator decision and may grant egress.
-	id, added, skipped, invalid, scopeErrs, err := cs.CreateCompanyWithScope(req.Name, req.Logo, req.Scope, "api", true)
+	id, added, skipped, invalid, scopeErrs, err := cs.CreateCompanyWithScope(req.Name, req.Logo, requestOwner(r), req.Scope, "api", true)
 	if err != nil {
 		if errors.Is(err, db.ErrCompanyNameConflict) {
 			writeErr(w, http.StatusConflict, "Company name already exists")
@@ -185,6 +185,12 @@ func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid id")
 		return
 	}
+	// A 'user' may read only its own / group companies; 404 (not 403) so an id it
+	// does not own is indistinguishable from a missing one.
+	if !s.canAccessCompany(r, id) {
+		writeErr(w, 404, "company not found")
+		return
+	}
 	c, err := cs.GetCompany(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -215,6 +221,11 @@ func (s *Server) addCompanyScope(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "invalid company id")
+		return
+	}
+	// A 'user' may add scope to only its own / group companies.
+	if !s.canAccessCompany(r, id) {
+		writeErr(w, 404, "company not found")
 		return
 	}
 	var req struct {
@@ -284,6 +295,11 @@ func (s *Server) deleteCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid id")
 		return
 	}
+	// A 'user' may delete only its own / group companies.
+	if !s.canAccessCompany(r, id) {
+		writeErr(w, 404, "company not found")
+		return
+	}
 	var req struct {
 		DeleteAssets bool `json:"delete_assets"`
 	}
@@ -320,6 +336,44 @@ func (s *Server) deleteCompany(w http.ResponseWriter, r *http.Request) {
 }
 
 // =====================================================================
+// putCompanyOwner (PUT /api/companies/{id}/owner, admin) transfers a company to
+// a user and sets its sharing group. Needed because existing companies backfill
+// to the ARTEX bootstrap on deploy; an admin reassigns them and opts them into a
+// group so a team can share one company.
+func (s *Server) putCompanyOwner(w http.ResponseWriter, r *http.Request) {
+	cs := s.companyStore()
+	if cs == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid id")
+		return
+	}
+	var req struct {
+		Owner   string `json:"owner"`
+		GroupID *int64 `json:"group_id"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Owner) == "" {
+		writeErr(w, 400, "owner required")
+		return
+	}
+	if err := cs.SetCompanyOwner(id, strings.TrimSpace(req.Owner), req.GroupID); err != nil {
+		if errors.Is(err, db.ErrCompanyNotFound) {
+			writeErr(w, 404, "company not found")
+			return
+		}
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
 // POST /api/companies/reattribute
 // =====================================================================
 

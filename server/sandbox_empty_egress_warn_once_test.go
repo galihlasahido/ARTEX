@@ -32,7 +32,7 @@ func TestEmptyEgressWarningOncePerStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
-	approvedCo, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope("WarnOnceCo-"+suffix, "",
+	approvedCo, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope("WarnOnceCo-"+suffix, "", "ARTEX",
 		[]db.ScopeInput{{Kind: "cidr", Value: "203.0.113.0/24"}}, "test fixture", true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope: %v", err)

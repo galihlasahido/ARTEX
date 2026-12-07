@@ -28,7 +28,7 @@ func TestEmptyEgressScopeWarning(t *testing.T) {
 
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
 	compID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope(
-		"EmptyEgressCo-"+suffix, "",
+		"EmptyEgressCo-"+suffix, "", "ARTEX",
 		[]db.ScopeInput{{Kind: "cidr", Value: "203.0.113.0/24"}},
 		"test fixture",
 		true,

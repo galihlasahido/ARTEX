@@ -14,7 +14,7 @@ func TestAddAgentScopeUnderDeclaredCompanyIsNotExpansion(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	root := fmt.Sprintf("acme%d.com", stamp)
-	companyID, _, _, _, _, err := companies.CreateCompanyWithScope(fmt.Sprintf("acme-%d", stamp), "",
+	companyID, _, _, _, _, err := companies.CreateCompanyWithScope(fmt.Sprintf("acme-%d", stamp), "", "ARTEX",
 		[]ScopeInput{{Value: root}}, "test", true)
 	if err != nil {
 		t.Fatal(err)

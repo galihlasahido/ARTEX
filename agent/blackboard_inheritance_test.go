@@ -30,7 +30,7 @@ func TestGraphOverviewIncludesAssociatedCompanyAssets(t *testing.T) {
 	defer d.Close()
 
 	companies := d.Companies()
-	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("overview-scope-%d", time.Now().UnixNano()), "")
+	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("overview-scope-%d", time.Now().UnixNano()), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

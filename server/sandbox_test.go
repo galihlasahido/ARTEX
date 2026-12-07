@@ -248,6 +248,7 @@ func TestTaskSandboxRunInfoIncludesCompanyScope(t *testing.T) {
 	compID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope(
 		"Sandbox Co "+suffix,
 		"",
+		"ARTEX",
 		[]db.ScopeInput{
 			{Kind: "domain", Value: scopeDom},
 			{Kind: "cidr", Value: "198.51.100.0/24"},

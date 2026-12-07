@@ -15,11 +15,11 @@ func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	domain := fmt.Sprintf("scope-lock-%d.example", stamp)
-	oldCompany, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Lock Old %d", stamp), "")
+	oldCompany, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Lock Old %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	newCompany, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Lock New %d", stamp), "")
+	newCompany, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Lock New %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +95,11 @@ func TestResolveAndRecomputeUseStableCompanyIDTieBreak(t *testing.T) {
 	t.Cleanup(func() { d.Close() })
 
 	stamp := time.Now().UnixNano()
-	first, _, err := companies.UpsertCompany(fmt.Sprintf("Tie Break First %d", stamp), "")
+	first, _, err := companies.UpsertCompany(fmt.Sprintf("Tie Break First %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := companies.UpsertCompany(fmt.Sprintf("Tie Break Second %d", stamp), "")
+	second, _, err := companies.UpsertCompany(fmt.Sprintf("Tie Break Second %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestCompanyScopeLimitsAndCheckedErrors(t *testing.T) {
 	d, _, companies := testSetup(t)
 	defer d.Close()
 	stamp := time.Now().UnixNano()
-	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Limits %d", stamp), "")
+	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Limits %d", stamp), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

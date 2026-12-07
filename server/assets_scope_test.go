@@ -45,7 +45,7 @@ func TestCreateCompanyRejectsNormalizedDuplicateWithoutChangingScope(t *testing.
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("HTTP Strict Company %d", stamp)
-	companyID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope(name, "", []db.ScopeInput{
+	companyID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope(name, "", "ARTEX", []db.ScopeInput{
 		{Kind: "domain", Value: fmt.Sprintf("existing-%d.example", stamp)},
 	}, "test", true)
 	if err != nil {
@@ -84,7 +84,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	defer m.Close()
 
 	companyID, _, err := m.pg.Companies().UpsertCompany(
-		fmt.Sprintf("Delete Company DTO %d", time.Now().UnixNano()), "",
+		fmt.Sprintf("Delete Company DTO %d", time.Now().UnixNano()), "", "ARTEX",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", bytes.NewBufferString(`{}`))
 	req.SetPathValue("id", i64s(companyID))
 	rec := httptest.NewRecorder()
-	s.deleteCompany(rec, req)
+	s.deleteCompany(rec, withAdmin(req))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete company status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -130,7 +130,7 @@ func TestCompanyScopeHTTPErrorClassificationAndBounds(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/companies/999999999/scope", body)
 		req.SetPathValue("id", "999999999")
 		rec := httptest.NewRecorder()
-		s.addCompanyScope(rec, req)
+		s.addCompanyScope(rec, withAdmin(req))
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
@@ -226,7 +226,7 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 	s := &Server{m: m}
 
 	companyID, _, err := m.pg.Companies().UpsertCompany(
-		fmt.Sprintf("Delete JSON Company %d", time.Now().UnixNano()), "",
+		fmt.Sprintf("Delete JSON Company %d", time.Now().UnixNano()), "", "ARTEX",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +237,7 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", strings.NewReader(body))
 		req.SetPathValue("id", i64s(companyID))
 		rec := httptest.NewRecorder()
-		s.deleteCompany(rec, req)
+		s.deleteCompany(rec, withAdmin(req))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("body=%q status=%d response=%s", body, rec.Code, rec.Body.String())
 		}
@@ -250,7 +250,7 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/999999999", nil)
 	req.SetPathValue("id", "999999999")
 	rec := httptest.NewRecorder()
-	s.deleteCompany(rec, req)
+	s.deleteCompany(rec, withAdmin(req))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing delete status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -270,7 +270,7 @@ func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/companies/1/scope", bytes.NewBufferString(`{"scope":[]}`))
 	req.SetPathValue("id", "1")
 	rec := httptest.NewRecorder()
-	s.addCompanyScope(rec, req)
+	s.addCompanyScope(rec, withAdmin(req))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -361,7 +361,7 @@ func TestListTasksFiltersByCompany(t *testing.T) {
 	stamp := time.Now().UnixNano()
 	var companies []int64
 	for _, name := range []string{"List Tasks A", "List Tasks B"} {
-		id, _, err := m.pg.Companies().UpsertCompany(fmt.Sprintf("%s %d", name, stamp), "")
+		id, _, err := m.pg.Companies().UpsertCompany(fmt.Sprintf("%s %d", name, stamp), "", "ARTEX")
 		if err != nil {
 			t.Fatal(err)
 		}

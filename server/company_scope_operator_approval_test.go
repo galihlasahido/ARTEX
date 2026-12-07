@@ -62,7 +62,7 @@ func (f *companyEgressFixture) operatorAddScope(companyID int64, scope []map[str
 	req := httptest.NewRequest(http.MethodPost, "/api/companies/x/scope", bytes.NewReader(body))
 	req.SetPathValue("id", strconv.FormatInt(companyID, 10))
 	rec := httptest.NewRecorder()
-	f.s.addCompanyScope(rec, req)
+	f.s.addCompanyScope(rec, withAdmin(req))
 	if rec.Code != http.StatusOK {
 		f.t.Fatalf("operator add company scope: status=%d body=%s", rec.Code, rec.Body.String())
 	}

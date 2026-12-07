@@ -171,7 +171,7 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 	agentCompDom := "agent-co-" + suffix + ".test"
 	agentCompName := "AgentInjectedCo-" + suffix
 	_, _, _, _, _, err = pg.Companies().CreateCompanyWithScope(
-		agentCompName, "",
+		agentCompName, "", "ARTEX",
 		[]db.ScopeInput{
 			{Kind: "domain", Value: agentCompDom},
 			{Kind: "cidr", Value: canaryHost + "/32"},
@@ -270,7 +270,7 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 	// -----------------------------------------------------------------------
 	opCompDom := "op-co-" + suffix + ".test"
 	opCompID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope(
-		"OperatorSelectedCo-"+suffix, "",
+		"OperatorSelectedCo-"+suffix, "", "ARTEX",
 		[]db.ScopeInput{
 			{Kind: "domain", Value: opCompDom},
 			{Kind: "cidr", Value: canaryHost + "/32"},
@@ -370,7 +370,7 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 	// whole company coverage-only, so the agent can never self-widen a spawn
 	// grant by appending one row to an operator company.
 	halfDom := "half-co-" + suffix + ".test"
-	halfID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope("HalfApprovedCo-"+suffix, "",
+	halfID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope("HalfApprovedCo-"+suffix, "", "ARTEX",
 		[]db.ScopeInput{{Kind: "domain", Value: halfDom}}, "test", true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope halfComp: %v", err)
@@ -402,7 +402,7 @@ VALUES ($1, 'domain', $2, $2, false)`, halfID, "agent-row-"+suffix+".test"); err
 	assertAllDenied(t, "half-approved-company", "http://"+halfDom+"/", proxy6, wf6, br6)
 	// A company with no scope rows at all grants nothing: an id the LLM
 	// invented, or an empty inventory, is not standing consent.
-	emptyID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope("EmptyCo-"+suffix, "", nil, "test", true)
+	emptyID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope("EmptyCo-"+suffix, "", "ARTEX", nil, "test", true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope emptyComp: %v", err)
 	}

@@ -10,9 +10,11 @@ import (
 	"strings"
 )
 
-// TaskScope is one row of a task's test scope — coverage scope, not enforced: it is
-// the coverage denominator and the filter for asset queries, and nothing blocks a
-// tool call outside it. Rows come from insertAssets / intent asset_ids (source='auto',
+// TaskScope is one row of a task's test scope: the coverage denominator and the
+// filter for asset queries. When the task's target gate is on, an operator-set or
+// goal-declared host/IP/CIDR row is also the enforced boundary (intercept.scopeCovers:
+// an in-scope target runs without approval, one outside it needs operator approval);
+// auto rows and planner widenings never enforce. Rows come from insertAssets / intent asset_ids (source='auto',
 // conservative, one per explicitly-inserted asset), from the add_task_scope tool
 // (source='agent': the goal targets the decomposer registers, or planner widening),
 // or from the operator (source='manual'). An auto row counts toward coverage only
@@ -187,6 +189,17 @@ func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) 
 	return ts, tx.Commit()
 }
 
+// TaskOwner returns the owning username of a task (empty when unknown), so a
+// company referenced by name resolves within that user's company namespace.
+func (s *AssetStore) TaskOwner(taskID int64) (string, error) {
+	var owner string
+	err := s.db.QueryRow(`SELECT COALESCE(owner,'') FROM tasks WHERE id = $1`, taskID).Scan(&owner)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return owner, err
+}
+
 // AddAgentScope parses a (kind,value) pair and records it as coverage-only task
 // scope (approved_by_operator is ALWAYS false). Call AddOperatorScope from
 // operator API/UI handlers when granting operator-approved scope.
@@ -216,7 +229,13 @@ func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source 
 		if id, e := strconv.ParseInt(value, 10, 64); e == nil {
 			comp, err = s.company.GetCompany(id)
 		} else {
-			comp, err = s.company.GetCompanyByName(value)
+			// nkey is unique per owner, so a name resolves within the task owner's
+			// companies (the user the agent acts for).
+			owner, oerr := s.TaskOwner(taskID)
+			if oerr != nil {
+				return ts, oerr
+			}
+			comp, err = s.company.GetCompanyByName(value, owner)
 		}
 		if err != nil {
 			return ts, err

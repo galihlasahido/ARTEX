@@ -41,7 +41,7 @@ func TestSandboxCompanyEgressFrozenAtApproval(t *testing.T) {
 	approvedDom := "frozen-a-" + suffix + ".test"
 	approvedCIDR := "198.51.100.0/24"
 	compID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope(
-		"FrozenCo-"+suffix, "",
+		"FrozenCo-"+suffix, "", "ARTEX",
 		[]db.ScopeInput{
 			{Kind: "domain", Value: approvedDom},
 			{Kind: "cidr", Value: approvedCIDR},

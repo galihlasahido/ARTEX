@@ -20,8 +20,37 @@ type Company struct {
 	Name      string  `json:"name"`
 	NKey      string  `json:"nkey"`
 	Logo      *string `json:"logo,omitempty"`
+	Owner     string  `json:"owner"`              // the user that created it (bootstrap 'ARTEX' for pre-ownership rows)
+	GroupID   *int64  `json:"group_id,omitempty"` // optional task group it is shared with
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
+}
+
+// CompanyAccess narrows a company listing / membership check to a non-admin
+// caller's own and group-shared companies. Admin leaves Admin=true and sees all.
+// The server builds it from the authenticated identity, never from user input.
+type CompanyAccess struct {
+	Admin    bool
+	Owner    string
+	GroupIDs []int64
+}
+
+// where returns the SQL predicate restricting column-prefixed company rows to the
+// access set, or "" for an admin. Group ids come from the DB and are inlined
+// (as db/findings.go does); an owner with no groups matches only its own rows.
+func (a CompanyAccess) where(prefix string) string {
+	if a.Admin {
+		return ""
+	}
+	cond := fmt.Sprintf("%sowner = '%s'", prefix, strings.ReplaceAll(a.Owner, "'", "''"))
+	if len(a.GroupIDs) > 0 {
+		ids := make([]string, len(a.GroupIDs))
+		for i, g := range a.GroupIDs {
+			ids[i] = fmt.Sprintf("%d", g)
+		}
+		cond = fmt.Sprintf("(%s OR %sgroup_id IN (%s))", cond, prefix, strings.Join(ids, ","))
+	}
+	return cond
 }
 
 // CompanyWithScope extends Company with its scope rules and asset count.
@@ -97,23 +126,34 @@ func companyNKey(name string) string {
 	return strings.Join(strings.Fields(strings.ToLower(name)), " ")
 }
 
-// UpsertCompany creates or updates a company by name. Returns the id and whether
-// a new row was created.
-func (s *CompanyStore) UpsertCompany(name, logo string) (id int64, created bool, err error) {
+// UpsertCompany creates or updates a company by (owner, name). Returns the id and
+// whether a new row was created. owner namespaces the company so two users may
+// keep same-named clients; empty owner falls back to the bootstrap admin.
+func (s *CompanyStore) UpsertCompany(name, logo, owner string) (id int64, created bool, err error) {
 	nkey := companyNKey(name)
+	owner = companyOwnerOrDefault(owner)
 	var logoVal any
 	if logo != "" {
 		logoVal = logo
 	}
 	err = s.db.QueryRow(`
-INSERT INTO companies(name, nkey, logo)
-VALUES ($1, $2, $3)
-ON CONFLICT (nkey) DO UPDATE SET
+INSERT INTO companies(name, nkey, logo, owner)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (owner, nkey) DO UPDATE SET
     name = EXCLUDED.name,
     logo = COALESCE(EXCLUDED.logo, companies.logo),
     updated_at = now()
-RETURNING id, (xmax = 0)`, name, nkey, logoVal).Scan(&id, &created)
+RETURNING id, (xmax = 0)`, name, nkey, logoVal, owner).Scan(&id, &created)
 	return
+}
+
+// companyOwnerOrDefault keeps ownership non-empty; background / legacy callers
+// without an identity attribute to the bootstrap admin.
+func companyOwnerOrDefault(owner string) string {
+	if strings.TrimSpace(owner) == "" {
+		return "ARTEX"
+	}
+	return owner
 }
 
 // CreateCompanyWithScope creates a company without updating an existing row.
@@ -121,7 +161,7 @@ RETURNING id, (xmax = 0)`, name, nkey, logoVal).Scan(&id, &created)
 // committed atomically. Invalid inputs retain the legacy partial-validation
 // contract and are reported without preventing valid rules from being stored.
 // approved records whether an operator entered the rules (see insertScopeRulesTx).
-func (s *CompanyStore) CreateCompanyWithScope(name, logo string, inputs []ScopeInput, reason string, approved bool) (
+func (s *CompanyStore) CreateCompanyWithScope(name, logo, owner string, inputs []ScopeInput, reason string, approved bool) (
 	id int64, added, skipped, invalid int, validationErrors []string, err error,
 ) {
 	if err := ValidateCompanyScopeInputBounds(inputs); err != nil {
@@ -141,15 +181,16 @@ func (s *CompanyStore) CreateCompanyWithScope(name, logo string, inputs []ScopeI
 	}
 
 	nkey := companyNKey(name)
+	owner = companyOwnerOrDefault(owner)
 	var logoVal any
 	if logo != "" {
 		logoVal = logo
 	}
 	if err := tx.QueryRow(`
-INSERT INTO companies(name, nkey, logo)
-VALUES ($1, $2, $3)
-ON CONFLICT (nkey) DO NOTHING
-RETURNING id`, name, nkey, logoVal).Scan(&id); err != nil {
+INSERT INTO companies(name, nkey, logo, owner)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (owner, nkey) DO NOTHING
+RETURNING id`, name, nkey, logoVal, owner).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, 0, 0, invalid, validationErrors, ErrCompanyNameConflict
 		}
@@ -177,33 +218,83 @@ RETURNING id`, name, nkey, logoVal).Scan(&id); err != nil {
 func (s *CompanyStore) GetCompany(id int64) (*Company, error) {
 	c := &Company{}
 	err := s.db.QueryRow(`
-SELECT id, name, nkey, logo, created_at::text, updated_at::text
+SELECT id, name, nkey, logo, COALESCE(owner,''), group_id, created_at::text, updated_at::text
 FROM companies WHERE id = $1`, id).Scan(
-		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.CreatedAt, &c.UpdatedAt)
+		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.Owner, &c.GroupID, &c.CreatedAt, &c.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return c, err
 }
 
-// GetCompanyByName returns one company by normalized name (nil if not found).
-func (s *CompanyStore) GetCompanyByName(name string) (*Company, error) {
+// GetCompanyByName returns one company by (owner, normalized name) (nil if not
+// found). nkey is unique per owner, so the owner is required to disambiguate.
+func (s *CompanyStore) GetCompanyByName(name, owner string) (*Company, error) {
 	nkey := companyNKey(name)
+	owner = companyOwnerOrDefault(owner)
 	c := &Company{}
 	err := s.db.QueryRow(`
-SELECT id, name, nkey, logo, created_at::text, updated_at::text
-FROM companies WHERE nkey = $1`, nkey).Scan(
-		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.CreatedAt, &c.UpdatedAt)
+SELECT id, name, nkey, logo, COALESCE(owner,''), group_id, created_at::text, updated_at::text
+FROM companies WHERE owner = $1 AND nkey = $2`, owner, nkey).Scan(
+		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.Owner, &c.GroupID, &c.CreatedAt, &c.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	return c, err
 }
 
-// UpsertByName creates the company if it doesn't exist, then returns its id.
-func (s *CompanyStore) UpsertByName(name string) (int64, error) {
-	id, _, err := s.UpsertCompany(name, "")
+// UpsertByName creates the owner's company if it doesn't exist, then returns its id.
+func (s *CompanyStore) UpsertByName(name, owner string) (int64, error) {
+	id, _, err := s.UpsertCompany(name, "", owner)
 	return id, err
+}
+
+// SetCompanyOwner transfers a company to a new owner and sets (or clears, nil)
+// its sharing group. Admin-only operation. Returns ErrCompanyNotFound if absent.
+func (s *CompanyStore) SetCompanyOwner(id int64, owner string, groupID *int64) error {
+	owner = companyOwnerOrDefault(owner)
+	res, err := s.db.Exec(`UPDATE companies SET owner=$2, group_id=$3, updated_at=now() WHERE id=$1`, id, owner, groupID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrCompanyNotFound
+	}
+	return nil
+}
+
+// CompanyOwner returns a company's owner and group (for access checks). Returns
+// ("", nil, nil) when the company does not exist.
+func (s *CompanyStore) CompanyOwner(id int64) (owner string, groupID *int64, err error) {
+	err = s.db.QueryRow(`SELECT COALESCE(owner,''), group_id FROM companies WHERE id = $1`, id).Scan(&owner, &groupID)
+	if err == sql.ErrNoRows {
+		return "", nil, nil
+	}
+	return owner, groupID, err
+}
+
+// AccessibleCompanyIDs returns every company id the access set may see (owner or
+// a shared group). Admin callers get nil with admin=true — callers must not
+// restrict in that case. A non-admin with no companies gets an empty slice.
+func (s *CompanyStore) AccessibleCompanyIDs(access CompanyAccess) ([]int64, error) {
+	if access.Admin {
+		return nil, nil
+	}
+	where := access.where("")
+	rows, err := s.db.Query(`SELECT id FROM companies WHERE ` + where)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // DeleteCompany deletes a company and re-evaluates automatic ownership against
@@ -260,12 +351,17 @@ func (s *CompanyStore) DeleteCompanyWithAssets(id int64, deleteAssets bool) (ass
 }
 
 // ListCompanies returns all companies with scope and asset count.
-func (s *CompanyStore) ListCompanies() ([]*CompanyWithScope, error) {
+func (s *CompanyStore) ListCompanies(access CompanyAccess) ([]*CompanyWithScope, error) {
+	where := ""
+	if cond := access.where("c."); cond != "" {
+		where = "WHERE " + cond
+	}
 	rows, err := s.db.Query(`
-SELECT c.id, c.name, c.nkey, c.logo, c.created_at::text, c.updated_at::text,
+SELECT c.id, c.name, c.nkey, c.logo, COALESCE(c.owner,''), c.group_id, c.created_at::text, c.updated_at::text,
        COUNT(DISTINCT a.id) AS asset_count
 FROM companies c
 LEFT JOIN assets a ON a.company_id = c.id
+` + where + `
 GROUP BY c.id
 ORDER BY c.name`)
 	if err != nil {
@@ -276,7 +372,7 @@ ORDER BY c.name`)
 	var out []*CompanyWithScope
 	for rows.Next() {
 		cws := &CompanyWithScope{}
-		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo,
+		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo, &cws.Owner, &cws.GroupID,
 			&cws.CreatedAt, &cws.UpdatedAt, &cws.AssetCount); err != nil {
 			return nil, err
 		}

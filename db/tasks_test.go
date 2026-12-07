@@ -529,15 +529,15 @@ func TestCreateTaskWithCompanyScopes(t *testing.T) {
 	t.Cleanup(func() { d.Close() })
 
 	suffix := time.Now().UnixNano()
-	companyA, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company A %d", suffix), "")
+	companyA, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company A %d", suffix), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	companyB, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company B %d", suffix), "")
+	companyB, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company B %d", suffix), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	emptyCompany, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Empty Company %d", suffix), "")
+	emptyCompany, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Empty Company %d", suffix), "", "ARTEX")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -948,6 +948,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/companies/{id}", perm.Authenticated, s.getCompany)
 	s.handle(mux, "DELETE /api/companies/{id}", perm.Authenticated, s.deleteCompany)
 	s.handle(mux, "POST /api/companies/{id}/scope", perm.Authenticated, s.addCompanyScope)
+	s.handle(mux, "PUT /api/companies/{id}/owner", perm.Authenticated, s.putCompanyOwner) // admin: transfer owner + set sharing group
 	s.handle(mux, "POST /api/companies/reattribute", perm.Authenticated, s.reattribute)
 
 	s.handle(mux, "GET /api/exploration/frontier", perm.Authenticated, s.frontier)
@@ -2013,6 +2014,19 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.CompanyIDs = companyIDs
+	// A 'user' may only link companies it owns or shares: linking a company pulls
+	// its assets into the task (insertTaskCompanies), so an unowned id would both
+	// expose and re-attribute another user's assets.
+	if len(companyIDs) > 0 {
+		if ids, restricted := s.accessibleCompanyIDs(r); restricted {
+			for _, cid := range companyIDs {
+				if !ids[cid] {
+					writeErr(w, 403, "you do not have access to one of the linked companies")
+					return
+				}
+			}
+		}
+	}
 	interceptRules, err := buildTaskInterceptRules(req.InterceptRules)
 	if err != nil {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())
