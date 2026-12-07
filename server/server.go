@@ -65,6 +65,8 @@ type Server struct {
 
 	chatBridges *chatBridgeRunner // inbound chat bridges (issue #5); nil without PostgreSQL
 
+	mobileNode *mobileNodeHub // remote mobile (emulator) node adb tunnel (mobilenode.go); always set
+
 	// browser is the shared Chromium the operator can watch and take over
 	// (sharedbrowser.go); nil when turned off (-shared-browser=false).
 	browser                  *sharedBrowser
@@ -220,7 +222,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
-		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now),
+		mobileNode: &mobileNodeHub{}}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
 		o(s)
@@ -1095,6 +1098,14 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/llm/models", perm.Authenticated, s.pgListModels)
 
 	// interception rule management
+	// Mobile node (emulator adb tunnel, mobilenode.go). /connect is the host
+	// agent's WebSocket dial-in, authenticated by the node token it carries, so
+	// it is Public (self-checked) like the other token-bearing routes. Status and
+	// token-mint need a session; tightening mint to admin comes with the role port.
+	s.handle(mux, "GET /api/mobile-node/connect", perm.Public, s.mobileNodeConnect)
+	s.handle(mux, "GET /api/mobile-node", perm.Authenticated, s.mobileNodeStatus)
+	s.handle(mux, "POST /api/mobile-node/token", perm.Authenticated, s.mobileNodeGenToken)
+
 	s.handle(mux, "GET /api/intercept/rules", perm.Authenticated, s.interceptListRules)
 	s.handle(mux, "POST /api/intercept/rules", perm.Authenticated, s.interceptCreateRule)
 	s.handle(mux, "PUT /api/intercept/rules/{id}", perm.Authenticated, s.interceptUpdateRule)

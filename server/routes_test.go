@@ -26,6 +26,7 @@ var wantPublicRoutes = []string{
 	"POST /api/auth/change-password",
 	"GET /api/health",
 	"GET /api/ready",
+	"GET /api/mobile-node/connect", // host-agent WS dial-in, self-checks the node token
 }
 
 // Every API route is registered with a permission, and the public ones are
