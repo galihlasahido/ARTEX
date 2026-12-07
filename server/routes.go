@@ -44,8 +44,9 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 			switch p := mux.perms[pattern]; p {
 			case perm.Public:
 			case perm.Authenticated:
-				if !s.sessionOK(extractToken(r)) {
-					writeErr(w, 401, "Unauthorized")
+				// Session + role gate. Admin is required unless the pattern is
+				// an operator route (see rbac.go: operatorPatterns).
+				if !s.authorizeAuthenticated(w, r, pattern) {
 					return
 				}
 			default:
