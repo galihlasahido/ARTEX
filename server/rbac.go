@@ -115,6 +115,7 @@ var operatorPatterns = map[string]bool{
 	"GET /api/llm/retry-policy":                                    true,
 	"GET /api/mcp":                                                 true,
 	"GET /api/mcp/{id}/tools":                                      true,
+	"GET /api/me":                                                  true,
 	"GET /api/notify/channels":                                     true,
 	"GET /api/notify/deliveries":                                   true,
 	"GET /api/notify/meta":                                         true,

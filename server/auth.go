@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 )
 
 const (
@@ -611,7 +613,8 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if !s.sessionOK(extractToken(r)) {
+	id, ok := s.session(extractToken(r))
+	if !ok {
 		writeErr(w, 401, "Unauthorized")
 		return
 	}
@@ -635,6 +638,12 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := validatePassword(req.NewPassword); msg != "" {
 		writeErr(w, 400, msg)
+		return
+	}
+	// Additional (non-ARTEX) accounts change their own password against the
+	// users table; the bootstrap ARTEX admin keeps the settings-based path.
+	if !strings.EqualFold(id.username, bootstrapAdmin) {
+		s.changeUserPassword(w, r, id.username, req.OldPassword, req.NewPassword)
 		return
 	}
 	hash, ok, err := pg.GetSetting(s.passwordHashKey())
@@ -719,8 +728,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 400, "Invalid request format")
 		return
 	}
-	if req.Username != bootstrapAdmin {
-		writeErr(w, 401, "Incorrect username or password")
+	// A username other than the bootstrap ARTEX admin is an additional account
+	// in the users table (loginUser). ARTEX keeps the settings-based path. The
+	// per-IP limit is already charged above and loginUser clears it on success.
+	if !strings.EqualFold(req.Username, bootstrapAdmin) {
+		s.loginUser(w, ip, req.Username, req.Password)
 		return
 	}
 	hash, ok, err := getSetting(s.passwordHashKey())
@@ -750,4 +762,87 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		return
 	}
 	writeJSON(w, 200, map[string]any{"token": tok})
+}
+
+// loginUser logs in an additional (non-ARTEX) account from the users table. The
+// per-IP limit is already charged by the caller and is cleared here on success.
+// An unknown username, a wrong password, and an inactive account all answer with
+// the same generic 401 so the response does not reveal which accounts exist.
+// (The LDAP direct-bind fallback for a username with no local password is added
+// in the LDAP stage.)
+func (s *Server) loginUser(w http.ResponseWriter, ip, username, password string) {
+	if s.m == nil || s.m.pg == nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	u, err := s.m.pg.Users().GetByName(username)
+	switch {
+	case err == nil:
+		if !u.Active {
+			writeErr(w, 401, "Incorrect username or password")
+			return
+		}
+		if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(password)) == nil {
+			s.issueUserToken(w, ip, u)
+			return
+		}
+	case errors.Is(err, db.ErrUserNotFound):
+		// No local record for this username.
+	default:
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	writeErr(w, 401, "Incorrect username or password")
+}
+
+// issueUserToken resets the login limiter, refreshes the user cache so the
+// session validates against current state, and returns a JWT for u.
+func (s *Server) issueUserToken(w http.ResponseWriter, ip string, u db.User) {
+	s.loginLimit.reset(ip)
+	s.reloadUsers()
+	tok, err := signJWTUser(s.jwtKey, u.Username, u.Role, u.PwdVersion)
+	if err != nil {
+		writeErr(w, 500, "token generation failed")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"token": tok})
+}
+
+// changeUserPassword changes an additional account's own password;
+// authChangePassword routes a non-ARTEX session here. SetPassword bumps
+// pwd_version, which invalidates the caller's other live sessions; like the
+// ARTEX path the response carries no replacement token, so the frontend logs
+// in again.
+func (s *Server) changeUserPassword(w http.ResponseWriter, r *http.Request, username, oldPassword, newPassword string) {
+	if msg := validateComplexPassword(newPassword); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	u, err := s.m.pg.Users().GetByName(username)
+	if errors.Is(err, db.ErrUserNotFound) {
+		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(oldPassword)); err != nil {
+		// 403, not 401, to match the ARTEX change-password path: a wrong current
+		// password is a failed re-check on a valid session, not an expired one.
+		writeErr(w, 403, "Current password is wrong")
+		return
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, 500, "Password encryption failed")
+		return
+	}
+	if _, err := s.m.pg.Users().SetPassword(u.ID, string(newHash)); err != nil {
+		writeErr(w, 500, "Save failed: "+err.Error())
+		return
+	}
+	s.passwordChangeReset(r)
+	s.reloadUsers()
+	writeJSON(w, 200, map[string]any{"ok": true})
 }

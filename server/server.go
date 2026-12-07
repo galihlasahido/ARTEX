@@ -837,6 +837,16 @@ func (s *Server) apiRoutes() *apiMux {
 
 	s.handle(mux, "GET /api/health", perm.Public, s.health)
 	s.handle(mux, "GET /api/ready", perm.Public, s.ready)
+
+	// Session identity and user-account management. /api/me is any authenticated
+	// caller (operator allowlist); the /api/users routes are admin-only, enforced
+	// by the role gate because they are absent from operatorPatterns (rbac.go).
+	s.handle(mux, "GET /api/me", perm.Authenticated, s.me)
+	s.handle(mux, "GET /api/users", perm.Authenticated, s.listUsers)
+	s.handle(mux, "POST /api/users", perm.Authenticated, s.createUser)
+	s.handle(mux, "PATCH /api/users/{id}", perm.Authenticated, s.updateUser)
+	s.handle(mux, "DELETE /api/users/{id}", perm.Authenticated, s.deleteUser)
+
 	s.handle(mux, "GET /api/stats", perm.Authenticated, s.stats)
 	s.handle(mux, "GET /api/logs", perm.Authenticated, s.getLogs)
 	s.handle(mux, "GET /api/logs/history", perm.Authenticated, s.getLogsHistory)
