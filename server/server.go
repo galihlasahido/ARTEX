@@ -846,6 +846,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/users", perm.Authenticated, s.createUser)
 	s.handle(mux, "PATCH /api/users/{id}", perm.Authenticated, s.updateUser)
 	s.handle(mux, "DELETE /api/users/{id}", perm.Authenticated, s.deleteUser)
+	// LDAP direct-bind configuration (admin-only; absent from operatorPatterns).
+	s.handle(mux, "GET /api/ldap", perm.Authenticated, s.getLDAPConfig)
+	s.handle(mux, "PUT /api/ldap", perm.Authenticated, s.putLDAPConfig)
 
 	s.handle(mux, "GET /api/stats", perm.Authenticated, s.stats)
 	s.handle(mux, "GET /api/logs", perm.Authenticated, s.getLogs)

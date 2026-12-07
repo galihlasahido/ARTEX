@@ -786,10 +786,31 @@ func (s *Server) loginUser(w http.ResponseWriter, ip, username, password string)
 			s.issueUserToken(w, ip, u)
 			return
 		}
+		// Local password did not match — the account may be LDAP-backed (its
+		// local hash is unusable), so fall through to the LDAP bind.
 	case errors.Is(err, db.ErrUserNotFound):
-		// No local record for this username.
+		// No local record for this username; LDAP may create one on a bind.
 	default:
 		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+
+	// LDAP direct bind (no bind DN): validate the password by binding as the
+	// user. On success, the account is created locally at the default role if it
+	// does not exist yet, so RBAC, task ownership and session validation work for
+	// LDAP users exactly as for local accounts.
+	if cfg := s.ldapConfig(); cfg.ready() && s.ldapAuthenticate(cfg, username, password) {
+		rec, lerr := s.ensureLDAPUser(username, cfg.DefaultRole)
+		if lerr != nil {
+			writeErr(w, 503, errDataSourceUnavailable)
+			return
+		}
+		if !rec.Active {
+			// A deactivated account cannot log in, even via LDAP.
+			writeErr(w, 401, "Incorrect username or password")
+			return
+		}
+		s.issueUserToken(w, ip, rec)
 		return
 	}
 	writeErr(w, 401, "Incorrect username or password")
