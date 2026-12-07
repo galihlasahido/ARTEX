@@ -302,6 +302,109 @@ RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@
 # directory (server/execpriv_unix.go); the browsers installed above stay in root's
 # cache, which /root's 0711 lets the executor reach.
 ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+
+
+# Mobile APK assessment tools (skills/mobile-apk) — ARTEX-native static analysis
+# (inspired by MobSF, no MobSF). apktool/aapt/apksigner/adb come from Debian; the
+# APK is only unpacked and read, never executed in the container. jadx decompiles
+# DEX to Java for the pattern pass and is fetched from its pinned GitHub release
+# (arch-independent Java, so one checksum for amd64 and arm64), verified against
+# the digest below rather than a fetched checksum file (same policy as the tools
+# stage). The dynamic instrumentation stack (frida-tools, objection) follows in
+# its own layer below; it targets an EXTERNAL rooted emulator over the mobile-node
+# adb bridge, never anything in this container.
+ARG JADX_VERSION=1.5.0
+ARG JADX_SHA256=c5a713fa4800cbb9e6df85ced1bef95ba329040c95cb87d54465f108483e4ef9
+# APKEditor merges a split install (base.apk + split_config.*.apk, how modern apps
+# ship) back into ONE analyzable APK so the static pass and jadx see the whole
+# thing — the "rebuild" step after pulling an installed app off the emulator.
+# Arch-independent Java jar, pinned by digest like jadx.
+ARG APKEDITOR_VERSION=1.4.9
+ARG APKEDITOR_SHA256=a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      default-jre-headless apktool aapt apksigner adb; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" -o /tmp/jadx.zip; \
+    got="$(sha256sum /tmp/jadx.zip | cut -d' ' -f1)"; \
+    if [ "$JADX_SHA256" != "$got" ]; then echo "jadx checksum mismatch: want $JADX_SHA256 got $got" >&2; exit 1; fi; \
+    mkdir -p /opt/jadx; unzip -q /tmp/jadx.zip -d /opt/jadx; rm -f /tmp/jadx.zip; \
+    ln -s /opt/jadx/bin/jadx /usr/local/bin/jadx; \
+    curl -fsSL "https://github.com/REAndroid/APKEditor/releases/download/V${APKEDITOR_VERSION}/APKEditor-${APKEDITOR_VERSION}.jar" -o /opt/APKEditor.jar; \
+    got="$(sha256sum /opt/APKEditor.jar | cut -d' ' -f1)"; \
+    if [ "$APKEDITOR_SHA256" != "$got" ]; then echo "APKEditor checksum mismatch: want $APKEDITOR_SHA256 got $got" >&2; exit 1; fi; \
+    printf '#!/bin/sh\nexec java -jar /opt/APKEditor.jar "$@"\n' > /usr/local/bin/apkeditor; \
+    chmod 0755 /usr/local/bin/apkeditor; \
+    printf '#!/bin/sh\n# merge split APKs into one: merge-apk <dir-of-splits|base.apk> <out.apk>\nexec java -jar /opt/APKEditor.jar m -i "$1" -o "$2"\n' > /usr/local/bin/merge-apk; \
+    chmod 0755 /usr/local/bin/merge-apk; \
+    apktool --version; aapt version; apksigner --version; adb --version; jadx --version; \
+    test -s /opt/APKEditor.jar && apkeditor -version || true  # APKEditor prints its version then exits non-zero by design; jar integrity is already SHA-pinned above
+
+# Dynamic instrumentation (skills/mobile-apk phase 2, skills/mobile-rasp-bypass):
+# the frida CLIENT runs here and reaches frida-server on the EXTERNAL emulator via
+# the mobile-node adb bridge (frida -U). The client's version MUST match the
+# emulator's frida-server or it fails with "unable to communicate with remote
+# frida-server" — override with --build-arg FRIDA_VERSION=<your server version>.
+# frida ships manylinux wheels (no compiler needed); objection is best-effort
+# since it may pin an older frida (frida -U + the skills' own scripts are the
+# primary path and do not need it). Isolated venv, like the tools above.
+ARG FRIDA_VERSION=17.27.4
+RUN set -eux; \
+    python -m venv /opt/frida; \
+    /opt/frida/bin/pip install --no-cache-dir "frida==${FRIDA_VERSION}" frida-tools; \
+    for b in frida frida-ps frida-trace frida-ls-devices frida-kill; do \
+      ln -sf "/opt/frida/bin/$b" "/usr/local/bin/$b"; done; \
+    ( /opt/frida/bin/pip install --no-cache-dir objection "frida==${FRIDA_VERSION}" \
+      && ln -sf /opt/frida/bin/objection /usr/local/bin/objection ) \
+      || echo "WARN: objection install skipped (pins a different frida); use 'frida -U' + the skill scripts"; \
+    frida --version
+
+
+# Infrastructure assessment tooling (skills: cloud-audit, ad-internal,
+# k8s-container). impacket / nmap / hydra / hashcat / john / ncrack are already
+# installed in the base apt block above. Added here: SMB/LDAP clients, kubectl
+# (official k8s apt repo, GPG-verified, both arches), and the Python offensive
+# tools in isolated venvs so their large dependency trees never clash with the
+# image python or each other. Pins: prowler (cloud posture, supports py<3.14),
+# NetExec (AD). trivy is intentionally omitted — it downloads a vulnerability DB
+# over the network at scan time, which a program's egress allowlist blocks.
+ARG K8S_APT_MINOR=v1.31
+ARG PROWLER_VERSION=5.49.0
+ARG NETEXEC_VERSION=1.5.1
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ldap-utils smbclient gnupg \
+      build-essential python3-dev libffi-dev libssl-dev libkrb5-dev cargo rustc; \
+    mkdir -p /etc/apt/keyrings; \
+    curl -fsSL "https://pkgs.k8s.io/core:/stable:/${K8S_APT_MINOR}/deb/Release.key" \
+      | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg; \
+    echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${K8S_APT_MINOR}/deb/ /" \
+      > /etc/apt/sources.list.d/kubernetes.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends kubectl; \
+    python -m venv /opt/prowler; \
+    /opt/prowler/bin/pip install --no-cache-dir "prowler==${PROWLER_VERSION}"; \
+    ln -sf /opt/prowler/bin/prowler /usr/local/bin/prowler; \
+    python -m venv /opt/adtools; \
+    /opt/adtools/bin/pip install --no-cache-dir bloodhound awscli; \
+    ln -sf /opt/adtools/bin/bloodhound-python /usr/local/bin/bloodhound-python; \
+    ln -sf /opt/adtools/bin/aws /usr/local/bin/aws; \
+    python -m venv /opt/netexec; \
+    ( /opt/netexec/bin/pip install --no-cache-dir "netexec==${NETEXEC_VERSION}" \
+      && ln -sf /opt/netexec/bin/nxc /usr/local/bin/nxc \
+      && ln -sf /opt/netexec/bin/netexec /usr/local/bin/netexec ) \
+      || echo "WARN: netexec ${NETEXEC_VERSION} install failed; skipped (impacket/nmap remain)"; \
+    apt-get purge -y build-essential python3-dev libffi-dev libssl-dev libkrb5-dev cargo rustc; \
+    apt-get autoremove -y; \
+    rm -rf /var/lib/apt/lists/*; \
+    kubectl version --client >/dev/null; \
+    prowler -v >/dev/null; \
+    aws --version; \
+    bloodhound-python --help >/dev/null 2>&1 || true; \
+    (nxc --version >/dev/null 2>&1 && echo "netexec: ok") || echo "netexec: absent"
+
 WORKDIR /app
 # A passwd and group entry for the agent executor (the default -exec-uid and
 # -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and
