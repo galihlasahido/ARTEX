@@ -95,7 +95,7 @@ func TestRunIntentFailLoopEmitsAskOperatorActivityAndPausesWithHandoffCause(t *t
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteProfile(pid) })
 
-	task, err := m.CreateTaskWithOptions("fail loop escalation", "Audit example.ctf", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("fail loop escalation", "Audit example.ctf", "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{pid},
 	})
 	if err != nil {

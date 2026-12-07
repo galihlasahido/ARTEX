@@ -28,7 +28,7 @@ func TestRetargetTaskHTTPHandler(t *testing.T) {
 	s := New(ctx, m, "", m.dir, m.dir)
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
-	task, err := m.CreateTaskWithOptions("retarget-http", "Audit https://old.example.test/api", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("retarget-http", "Audit https://old.example.test/api", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

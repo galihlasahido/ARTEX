@@ -73,6 +73,8 @@ type Task struct {
 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
+	Owner                string                 `json:"owner,omitempty"`    // username that created the task (per-user access); immutable after creation
+	GroupID              *int64                 `json:"group_id,omitempty"` // task group it is shared with (nil=none); mutated via setGroupID under lifecycleMu
 	Store                *pgdb.ExplorationStore `json:"-"`
 	Guard                *guard.Guard           `json:"-"`
 	TargetGuard          *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
@@ -1175,6 +1177,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		PlanQuietMode:   pt.PlanQuietMode,
 		CoverageEnabled: pt.CoverageEnabled,
 		FirstRunAt:      unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
+		Owner: pt.Owner, GroupID: cloneInt64Ptr(pt.GroupID),
 		Store: store, Guard: guard.NewWithInterceptor(ic), TargetGuard: guard.NewTargetOnly(ic), notify: make(chan struct{}, 1),
 		interceptor: ic,
 	}
@@ -1269,12 +1272,17 @@ func (m *Manager) CreateTask(description, goal string, llmProfileID *int64, time
 	if llmProfileID != nil {
 		ids = []int64{*llmProfileID}
 	}
-	return m.CreateTaskWithOptions(description, goal, pgdb.TaskCreateOptions{
+	return m.CreateTaskWithOptions(description, goal, bootstrapAdmin, pgdb.TaskCreateOptions{
 		LLMProfileIDs: ids, TimeoutSeconds: timeoutSeconds, PlanHeartbeatSeconds: planHeartbeatSeconds,
 	})
 }
 
-func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
+// owner is the username that created the task (bootstrap ARTEX for
+// system/internal creations). It is a required positional argument so every
+// creation path — HTTP, spawn, and any future one — must decide an owner rather
+// than silently leave a task admin-only.
+func (m *Manager) CreateTaskWithOptions(description, goal, owner string, opts pgdb.TaskCreateOptions) (*Task, error) {
+	opts.Owner = owner
 	if len(opts.CompanyIDs) > 0 {
 		m.companyMu.Lock()
 		defer m.companyMu.Unlock()

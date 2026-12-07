@@ -40,7 +40,7 @@ func TestEmptyEgressWarningOncePerStart(t *testing.T) {
 
 	newTask := func(t *testing.T, name string, opts db.TaskCreateOptions) *Task {
 		t.Helper()
-		task, err := m.CreateTaskWithOptions(name+"-"+suffix, "goal", opts)
+		task, err := m.CreateTaskWithOptions(name+"-"+suffix, "goal", "ARTEX", opts)
 		if err != nil {
 			t.Fatalf("CreateTaskWithOptions(%s): %v", name, err)
 		}

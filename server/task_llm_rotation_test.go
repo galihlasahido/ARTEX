@@ -71,7 +71,7 @@ func TestRotationConcurrentProvidersAndPrecedence(t *testing.T) {
 		}
 	}()
 	on := true
-	task, err := m.CreateTaskWithOptions("rotation HTTP", "test", db.TaskCreateOptions{LLMProfileIDs: ids, LLMRotate: &on})
+	task, err := m.CreateTaskWithOptions("rotation HTTP", "test", "ARTEX", db.TaskCreateOptions{LLMProfileIDs: ids, LLMRotate: &on})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestRunIntentRotatesPinnedProfileWithCachedExecCtx(t *testing.T) {
 	}
 
 	on := true
-	task, err := m.CreateTaskWithOptions("runIntent rotation", "verify pin survives cached execCtx", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("runIntent rotation", "verify pin survives cached execCtx", "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: ids,
 		LLMRotate:     &on,
 	})

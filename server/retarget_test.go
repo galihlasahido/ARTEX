@@ -24,7 +24,7 @@ func TestRetargetTaskUpdatesGoalConstraintsScopeAndStopsStaleIntents(t *testing.
 	s := New(ctx, m, "", m.dir, m.dir)
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
-	task, err := m.CreateTaskWithOptions("retarget", "Capture flags on https://old-0c3f.ctf.local/docs", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("retarget", "Capture flags on https://old-0c3f.ctf.local/docs", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

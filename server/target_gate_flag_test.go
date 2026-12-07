@@ -69,7 +69,7 @@ func (g *gateServer) do(t *testing.T, method, path, body string) (int, map[strin
 // approval rows when the test ends.
 func (g *gateServer) newTask(t *testing.T, opts db.TaskCreateOptions) *Task {
 	t.Helper()
-	created, err := g.m.CreateTaskWithOptions("target gate flag", "flag, pins and decisions", opts)
+	created, err := g.m.CreateTaskWithOptions("target gate flag", "flag, pins and decisions", "ARTEX", opts)
 	if err != nil {
 		t.Fatal(err)
 	}

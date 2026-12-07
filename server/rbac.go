@@ -239,6 +239,8 @@ var operatorPatterns = map[string]bool{
 	"POST /api/tasks/{id}/lessons/extract":                         true,
 	"POST /api/tasks/{id}/retarget":                                true,
 	"POST /api/tasks/{id}/scope":                                   true,
+	"PUT /api/tasks/{id}/group":                                    true, // owner places own task in a group (taskAccessOK-gated)
+	"GET /api/task-groups":                                         true, // a user lists the groups it belongs to
 	"POST /api/tasks/{id}/target-pins/{pid}/revoke":                true,
 	"POST /api/workspace/mkdir":                                    true,
 	"POST /api/workspace/upload":                                   true,
@@ -257,18 +259,18 @@ var operatorPatterns = map[string]bool{
 // the response and returns false when the request is denied. 403 (not 401) on a
 // role failure keeps a valid operator session logged in; the frontend treats
 // 401 as an expired session.
-func (s *Server) authorizeAuthenticated(w http.ResponseWriter, r *http.Request, pattern string) bool {
+func (s *Server) authorizeAuthenticated(w http.ResponseWriter, r *http.Request, pattern string) (principal, bool) {
 	id, ok := identityFrom(r.Context())
 	if !ok {
 		id, ok = s.session(extractToken(r))
 	}
 	if !ok {
 		writeErr(w, 401, "Unauthorized")
-		return false
+		return principal{}, false
 	}
 	if !operatorPatterns[pattern] && !id.admin() {
 		writeErr(w, 403, "administrator access required")
-		return false
+		return principal{}, false
 	}
-	return true
+	return id, true
 }

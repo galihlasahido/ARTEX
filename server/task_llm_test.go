@@ -665,7 +665,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("quota fallback", "resume intent", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("quota fallback", "resume intent", "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{profileID},
 	})
 	if err != nil {

@@ -179,7 +179,7 @@ func newTargetScopeFixture(t *testing.T) *targetScopeFixture {
 // newTask creates a task with one open goal (so the planner loop plans).
 func (f *targetScopeFixture) newTask(t *testing.T) *Task {
 	t.Helper()
-	created, err := f.m.CreateTaskWithOptions("target scope probe", "probe goal", db.TaskCreateOptions{})
+	created, err := f.m.CreateTaskWithOptions("target scope probe", "probe goal", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

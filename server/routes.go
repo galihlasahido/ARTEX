@@ -46,7 +46,15 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 			case perm.Authenticated:
 				// Session + role gate. Admin is required unless the pattern is
 				// an operator route (see rbac.go: operatorPatterns).
-				if !s.authorizeAuthenticated(w, r, pattern) {
+				id, ok := s.authorizeAuthenticated(w, r, pattern)
+				if !ok {
+					return
+				}
+				// Carry the resolved principal explicitly (the role check may
+				// have resolved it via the session fallback, not the context),
+				// then gate per-task routes where identity is now guaranteed.
+				r = r.WithContext(withIdentity(r.Context(), id))
+				if !s.taskAccessOK(w, r, id, pattern) {
 					return
 				}
 			default:

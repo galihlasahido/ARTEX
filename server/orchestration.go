@@ -366,7 +366,19 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					}
 				}
 			}
-			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
+			// A spawned child inherits the calling task's owner and group, so the
+			// user (or team) that owns the parent keeps access to its children.
+			// No task caller (chat / orchestrator, callerID 0) falls back to the
+			// bootstrap admin; the chat owner is wired in a later stage.
+			spawnOwner := bootstrapAdmin
+			var spawnGroup *int64
+			if callerID > 0 {
+				if pt, ok := s.m.Task(strconv.FormatInt(callerID, 10)); ok {
+					spawnOwner = pt.Owner
+					spawnGroup = pt.groupID()
+				}
+			}
+			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, spawnOwner, db.TaskCreateOptions{
 				SourceTaskIDs:        sourceIDs,
 				CompanyIDs:           companyIDs,
 				CompanyScopeByAgent:  true,
@@ -384,6 +396,11 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				t.ParentRef = a.ParentRef
 				if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
 					_ = s.m.PG().SetParentRef(id, a.ParentRef)
+				}
+			}
+			if spawnGroup != nil {
+				if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil && s.m.PG().SetTaskGroup(id, spawnGroup) == nil {
+					t.setGroupID(spawnGroup)
 				}
 			}
 			// Shared post-create flow: HTTP task creation (server.go createTask) reuses this same launchTask:

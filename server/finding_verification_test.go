@@ -245,7 +245,7 @@ func TestUpdateFindingReportScopedToOwningTask(t *testing.T) {
 	}
 
 	// An unrelated task cannot overwrite the report or verification.
-	foreign, err := s.m.CreateTaskWithOptions("foreign scope", "fixture", db.TaskCreateOptions{})
+	foreign, err := s.m.CreateTaskWithOptions("foreign scope", "fixture", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestUpdateFindingReportScopedToOwningTask(t *testing.T) {
 	assertUntouched("foreign task write")
 
 	// A task that inherited the finding reads it but cannot write it.
-	child, err := s.m.CreateTaskWithOptions("inherited scope", "fixture", db.TaskCreateOptions{SourceTaskIDs: []int64{ownerID}})
+	child, err := s.m.CreateTaskWithOptions("inherited scope", "fixture", "ARTEX", db.TaskCreateOptions{SourceTaskIDs: []int64{ownerID}})
 	if err != nil {
 		t.Fatal(err)
 	}

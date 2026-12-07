@@ -80,7 +80,7 @@ func TestStartTaskEngineFailsTaskOnPlainTextDecomposer(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteProfile(pid) })
 
-	task, err := m.CreateTaskWithOptions("planning-only lab check", "Audit lab target 10.10.52.1", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("planning-only lab check", "Audit lab target 10.10.52.1", "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{pid},
 	})
 	if err != nil {
@@ -160,7 +160,7 @@ func TestCreateGoalsNoProviderSeedsRawGoalAndKeepsTaskAlive(t *testing.T) {
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
 	const rawGoal = "Probe http://127.0.0.1:9/v1 for unauthenticated exposure"
-	task, err := m.CreateTaskWithOptions("no-provider fallback", rawGoal, db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("no-provider fallback", rawGoal, "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,7 +20,7 @@ func TestPlannerQuietSkipEdge(t *testing.T) {
 		db.SkipNoPG(t)
 	}
 
-	created, err := m.CreateTaskWithOptions("quiet-mode probe", "probe goal", db.TaskCreateOptions{})
+	created, err := m.CreateTaskWithOptions("quiet-mode probe", "probe goal", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestPlannerQuietModeToggleMidRun(t *testing.T) {
 		db.SkipNoPG(t)
 	}
 
-	created, err := m.CreateTaskWithOptions("quiet-toggle probe", "goal", db.TaskCreateOptions{})
+	created, err := m.CreateTaskWithOptions("quiet-toggle probe", "goal", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

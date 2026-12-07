@@ -549,7 +549,7 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("invalid resolution", "report unavailable", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("invalid resolution", "report unavailable", "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{profileID},
 	})
 	if err != nil {
@@ -596,7 +596,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		_ = m.pg.DeleteProfile(boundID)
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("binding precedence", "prefer the bound profile", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("binding precedence", "prefer the bound profile", "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{chainID},
 	})
 	if err != nil {

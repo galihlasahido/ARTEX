@@ -611,6 +611,27 @@ CREATE INDEX IF NOT EXISTS idx_tasks_pinned ON tasks(pinned_at DESC)
 CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(archived_at DESC)
     WHERE archived_at IS NOT NULL;
 
+-- Task access control (see 0030_task_access.sql): a per-task owner plus task
+-- groups. A 'user' role may access only the tasks it owns or that belong to a
+-- task group it is a member of; an 'admin' (and the ARTEX bootstrap) sees all.
+-- Kept in schema.sql so a fresh database has the columns before any task insert,
+-- not only after the numbered migration runs.
+CREATE TABLE IF NOT EXISTS task_groups (
+    id         BIGSERIAL PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS task_groups_name_key ON task_groups (lower(name));
+CREATE TABLE IF NOT EXISTS task_group_members (
+    group_id BIGINT NOT NULL REFERENCES task_groups(id) ON DELETE CASCADE,
+    username TEXT   NOT NULL,
+    PRIMARY KEY (group_id, username)
+);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_id BIGINT REFERENCES task_groups(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS tasks_owner_idx ON tasks (owner);
+CREATE INDEX IF NOT EXISTS tasks_group_idx ON tasks (group_id);
+
 -- Cold task archives retain only compact metadata in PostgreSQL. The complete
 -- task payload lives in a versioned .tar.zst package under data/archives/tasks.
 -- task_id stays unique so an operation can be retried safely after a restart.

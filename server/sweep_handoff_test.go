@@ -94,7 +94,7 @@ func TestRunIntentSweepLoopEmitsGateConstantFactAndOperatorHandoff(t *testing.T)
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteProfile(pid) })
 
-	task, err := m.CreateTaskWithOptions("sweep handoff", "Audit "+target.URL, db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("sweep handoff", "Audit "+target.URL, "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{pid},
 	})
 	if err != nil {

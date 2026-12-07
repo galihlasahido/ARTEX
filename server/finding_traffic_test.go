@@ -438,7 +438,7 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := s.m.CreateTaskWithOptions("inherited evidence API", "fixture", db.TaskCreateOptions{SourceTaskIDs: []int64{*finding.TaskID}})
+	child, err := s.m.CreateTaskWithOptions("inherited evidence API", "fixture", "ARTEX", db.TaskCreateOptions{SourceTaskIDs: []int64{*finding.TaskID}})
 	if err != nil {
 		t.Fatal(err)
 	}

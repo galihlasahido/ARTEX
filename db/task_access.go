@@ -10,6 +10,20 @@ import (
 // 'user' role may access a task it owns or that is in a task group it belongs
 // to; an 'admin' sees every task. Admins manage groups and their members.
 
+// TaskOwnerGroup returns a task's owner and group for an access check without
+// loading it into the manager (e.g. an archived task the manager no longer
+// holds). found is false when there is no such row.
+func (d *DB) TaskOwnerGroup(taskID int64) (owner string, groupID *int64, found bool, err error) {
+	err = d.QueryRow(`SELECT COALESCE(owner,''), group_id FROM tasks WHERE id = $1`, taskID).Scan(&owner, &groupID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
+	}
+	return owner, groupID, true, nil
+}
+
 // TaskGroup is a shared space whose members can access the tasks placed in it.
 type TaskGroup struct {
 	ID        int64     `json:"id"`

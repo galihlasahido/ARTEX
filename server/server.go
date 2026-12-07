@@ -912,6 +912,13 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/tasks/{id}/scope", perm.Authenticated, s.taskScopeList)
 	s.handle(mux, "POST /api/tasks/{id}/scope", perm.Authenticated, s.taskScopeAdd)
 	s.handle(mux, "DELETE /api/tasks/{id}/scope/{sid}", perm.Authenticated, s.taskScopeDelete)
+	// Task groups: a task's owner (or admin) places it in a group so members
+	// share access; group membership and lifecycle are admin-managed.
+	s.handle(mux, "PUT /api/tasks/{id}/group", perm.Authenticated, s.setTaskGroup) // owner/admin (taskAccessOK-gated)
+	s.handle(mux, "GET /api/task-groups", perm.Authenticated, s.listTaskGroups)
+	s.handle(mux, "POST /api/task-groups", perm.Authenticated, s.createTaskGroup)
+	s.handle(mux, "PUT /api/task-groups/{id}/members", perm.Authenticated, s.updateTaskGroupMembers)
+	s.handle(mux, "DELETE /api/task-groups/{id}", perm.Authenticated, s.deleteTaskGroup)
 	s.handle(mux, "GET /api/tasks/{id}/goals", perm.Authenticated, s.listGoals)                       // goal management: list all goals of this task
 	s.handle(mux, "POST /api/tasks/{id}/goals", perm.Authenticated, s.addGoal)                        // goal management: human-added goal (revives the task)
 	s.handle(mux, "PATCH /api/tasks/{id}/goals/{gid}", perm.Authenticated, s.editGoal)                // goal management: edit a goal (revives the task)
@@ -1328,11 +1335,15 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	p, hasID := identityFrom(r.Context())
 	active := ""
-	if t := s.m.ActiveTask(); t != nil {
-		active = t.ID
+	if t := s.m.ActiveTask(); t != nil && (!hasID || s.canAccessTask(p, t)) {
+		active = t.ID // never surface an active task the caller cannot access
 	}
 	list := s.m.List()
+	if hasID {
+		list = s.accessibleTasks(p, list) // a 'user' sees only its own / group tasks
+	}
 	metrics, err := s.m.PG().TaskListMetricsAll()
 	if err != nil {
 		log.Printf("[tasks] list metrics query failed — metrics zeroed: %v", err)
@@ -1407,6 +1418,13 @@ func (s *Server) setActive(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	// /api/active carries the task id in the body, so the central per-task gate
+	// does not cover it: a 'user' must not open (and start the engine for) a task
+	// it cannot access.
+	if t, ok := s.m.Task(req.ID); ok && s.deniesTask(r, t) {
+		writeErr(w, 403, "you do not have access to this task")
 		return
 	}
 	if !s.m.SetActive(req.ID) {
@@ -2001,8 +2019,15 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "invalid or duplicate source task id")
 			return
 		}
-		if _, ok := s.m.Task(strconv.FormatInt(id, 10)); !ok {
+		src, ok := s.m.Task(strconv.FormatInt(id, 10))
+		if !ok {
 			writeErr(w, 400, fmt.Sprintf("source task #%d not found", id))
+			return
+		}
+		// Inheriting a source task pulls its scope and findings into the new
+		// task, so a 'user' may only inherit from a task it can access.
+		if s.deniesTask(r, src) {
+			writeErr(w, 403, fmt.Sprintf("you do not have access to source task #%d", id))
 			return
 		}
 		seenSources[id] = true
@@ -2036,7 +2061,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
+	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, requestOwner(r), db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
@@ -2450,6 +2475,16 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "invalid JSON")
 		return
+	}
+	// A company added as scope by numeric id must be one the caller may access;
+	// otherwise a 'user' could pull another owner's company (and its assets, plus
+	// an operator egress grant) into their task. A name resolves within the task
+	// owner's namespace in the DB (TaskOwner), so it cannot cross owners.
+	if body.Kind == "company" {
+		if cid, perr := strconv.ParseInt(strings.TrimSpace(body.Value), 10, 64); perr == nil && !s.canAccessCompany(r, cid) {
+			writeErr(w, 404, "company not found")
+			return
+		}
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	ts, err := as.AddOperatorScope(taskID, body.Kind, body.Value, body.Reason)

@@ -89,7 +89,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("company deletion dto", "goal", "ARTEX", db.TaskCreateOptions{
 		CompanyIDs: []int64{companyID},
 	})
 	if err != nil {
@@ -370,7 +370,7 @@ func TestListTasksFiltersByCompany(t *testing.T) {
 	}
 	var taskIDs []string
 	for i, company := range companies {
-		task, err := m.CreateTaskWithOptions(fmt.Sprintf("list tasks company %d", i), "goal", db.TaskCreateOptions{
+		task, err := m.CreateTaskWithOptions(fmt.Sprintf("list tasks company %d", i), "goal", "ARTEX", db.TaskCreateOptions{
 			CompanyIDs: []int64{company},
 		})
 		if err != nil {

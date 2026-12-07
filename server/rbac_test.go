@@ -96,7 +96,7 @@ func TestAuthorizeAuthenticatedRoleGate(t *testing.T) {
 				r = r.WithContext(withIdentity(r.Context(), *tc.id))
 			}
 			rec := httptest.NewRecorder()
-			ok := s.authorizeAuthenticated(rec, r, tc.pattern)
+			_, ok := s.authorizeAuthenticated(rec, r, tc.pattern)
 			if tc.want == 0 {
 				if !ok {
 					t.Errorf("authorize denied (%d), want allowed", rec.Code)

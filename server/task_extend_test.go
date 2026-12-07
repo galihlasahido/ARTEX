@@ -28,7 +28,7 @@ func TestExtendTaskHTTPHandlerAndEngineDeadline(t *testing.T) {
 	s := New(ctx, m, "", m.dir, m.dir)
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
-	task, err := m.CreateTaskWithOptions("extend-test", "Audit https://target.example.test", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("extend-test", "Audit https://target.example.test", "ARTEX", db.TaskCreateOptions{
 		TimeoutSeconds: 600,
 	})
 	if err != nil {
@@ -121,7 +121,7 @@ func TestExtendTaskHTTPHandlerAndEngineDeadline(t *testing.T) {
 	}
 
 	// 5. Unbounded task (timeout_seconds=0) returns 409 Conflict.
-	unboundedTask, err := m.CreateTaskWithOptions("extend-unbounded", "Audit https://target.example.test", db.TaskCreateOptions{
+	unboundedTask, err := m.CreateTaskWithOptions("extend-unbounded", "Audit https://target.example.test", "ARTEX", db.TaskCreateOptions{
 		TimeoutSeconds: 0,
 	})
 	if err != nil {

@@ -105,7 +105,7 @@ func TestRunIntentPollLoopEmitsAskOperatorActivityAndPausesWithHandoffCause(t *t
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteProfile(pid) })
 
-	task, err := m.CreateTaskWithOptions("poll escalation", "Audit "+target.URL, db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("poll escalation", "Audit "+target.URL, "ARTEX", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{pid},
 	})
 	if err != nil {

@@ -33,12 +33,12 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		_ = os.RemoveAll(dir) // tolerated: a late background writer may still hold it
 	})
 
-	source, err := m.CreateTaskWithOptions("detail source", "source goal", db.TaskCreateOptions{})
+	source, err := m.CreateTaskWithOptions("detail source", "source goal", "ARTEX", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sourceID := mustTaskID(t, source.ID)
-	current, err := m.CreateTaskWithOptions("detail current", "current goal", db.TaskCreateOptions{SourceTaskIDs: []int64{sourceID}})
+	current, err := m.CreateTaskWithOptions("detail current", "current goal", "ARTEX", db.TaskCreateOptions{SourceTaskIDs: []int64{sourceID}})
 	if err != nil {
 		t.Fatal(err)
 	}
