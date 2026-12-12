@@ -622,10 +622,11 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	gate := c.TargetGate
 	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, Enabled: func() bool { return gate },
 		WaitBound: intercept.DefaultTargetWaitBound, Interceptor: s.m.interceptor})
-	// Companies this chat creates belong to the conversation's owner, not the
-	// ARTEX bootstrap (the chat ToolSet is shared and task-less, so the owner can
-	// only travel in ctx). A system/trigger chat owned by ARTEX is a no-op.
-	gctx = agent.WithChatOwner(gctx, c.Owner)
+	// Companies this chat creates or lists belong to the conversation's owner,
+	// not the ARTEX bootstrap (the chat ToolSet is shared and task-less, so the
+	// identity can only travel in ctx). The full access set is carried so an
+	// admin's chat still sees every company, as its HTTP views do.
+	gctx = agent.WithChatCompanyAccess(gctx, s.chatCompanyAccessForOwner(c.Owner))
 	// On a manual stop ctx is cancelled; Chat already emits a clean "stopped by the user"
 	// step, so skip the raw-error entry — only surface genuine failures.
 	if _, err := ca.Chat(gctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit); err != nil {

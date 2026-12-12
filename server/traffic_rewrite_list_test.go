@@ -54,7 +54,9 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, ts, host, "GET", "/"+id, "https://"+host+"/"
 	fetch := func(query string) (respPayload, []map[string]any) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		s.getTraffic(w, httptest.NewRequest(http.MethodGet, "/api/traffic"+query, nil))
+		// Admin request: this test asserts the rewrite flag/filter, not the
+		// per-user host scoping (getTraffic is perm.Authenticated in production).
+		s.getTraffic(w, withAdmin(httptest.NewRequest(http.MethodGet, "/api/traffic"+query, nil)))
 		if w.Code != http.StatusOK {
 			t.Fatalf("GET /api/traffic%s status=%d body=%s", query, w.Code, w.Body.String())
 		}

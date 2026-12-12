@@ -671,7 +671,7 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 				Search string `json:"search"`
 			}
 			_ = json.Unmarshal(in, &a)
-			cos, err := t.cs.ListCompanies(db.CompanyAccess{Owner: t.companyOwner(ctx)})
+			cos, err := t.cs.ListCompanies(t.companyAccess(ctx))
 			if err != nil {
 				return actool.Errorf("failed to query companies: " + err.Error()), nil
 			}

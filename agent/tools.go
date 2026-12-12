@@ -292,35 +292,47 @@ func (t *ToolSet) companyOwner(ctx context.Context) string {
 	// whose chat this is, carried in ctx from the conversation's owner. This
 	// ToolSet instance is shared across conversations (buildDomainReg), so the
 	// owner can only come from the per-call context, never a ToolSet field.
-	if owner := chatOwnerFromContext(ctx); owner != "" {
-		return owner
+	if access, ok := chatCompanyAccessFromContext(ctx); ok && access.Owner != "" {
+		return access.Owner
 	}
 	return "ARTEX"
 }
 
-// chatOwnerCtxKey carries the owning user of a chat run into the task-less
-// domain tools (company create / list), whose ToolSet is shared and has no
-// per-conversation identity of its own.
-type chatOwnerCtxKey struct{}
-
-// WithChatOwner tags ctx with the username that owns this chat run, so
-// companyOwner attributes chat-created companies to that user instead of the
-// ARTEX bootstrap. An empty owner is a no-op (keeps the default).
-func WithChatOwner(ctx context.Context, owner string) context.Context {
-	if owner == "" {
-		return ctx
+// companyAccess is the company-visibility set for a chat/orchestrator list over
+// the shared task-less ToolSet: the conversation owner's access carried in ctx
+// (admin sees all), falling back to a task's owner, else the ARTEX bootstrap.
+func (t *ToolSet) companyAccess(ctx context.Context) db.CompanyAccess {
+	if t.as != nil && t.taskID > 0 {
+		if owner, err := t.as.TaskOwner(t.taskID); err == nil && owner != "" {
+			return db.CompanyAccess{Owner: owner}
+		}
 	}
-	return context.WithValue(ctx, chatOwnerCtxKey{}, owner)
+	if access, ok := chatCompanyAccessFromContext(ctx); ok {
+		return access
+	}
+	return db.CompanyAccess{Owner: "ARTEX"}
 }
 
-func chatOwnerFromContext(ctx context.Context) string {
+// chatCompanyAccessCtxKey carries the company-visibility set of a chat run into
+// the task-less domain tools (company create / list), whose ToolSet is shared
+// and has no per-conversation identity of its own. Carrying the full
+// db.CompanyAccess (not a bare owner) keeps an admin's chat able to see every
+// company, as its HTTP views do.
+type chatCompanyAccessCtxKey struct{}
+
+// WithChatCompanyAccess tags ctx with the company-visibility set that owns this
+// chat run, so the company tools attribute and list under that identity instead
+// of the ARTEX bootstrap.
+func WithChatCompanyAccess(ctx context.Context, access db.CompanyAccess) context.Context {
+	return context.WithValue(ctx, chatCompanyAccessCtxKey{}, access)
+}
+
+func chatCompanyAccessFromContext(ctx context.Context) (db.CompanyAccess, bool) {
 	if ctx == nil {
-		return ""
+		return db.CompanyAccess{}, false
 	}
-	if v, ok := ctx.Value(chatOwnerCtxKey{}).(string); ok {
-		return v
-	}
-	return ""
+	v, ok := ctx.Value(chatCompanyAccessCtxKey{}).(db.CompanyAccess)
+	return v, ok
 }
 
 // SetStatefulGuard wires the per-engine stateful target guard so graph_overview

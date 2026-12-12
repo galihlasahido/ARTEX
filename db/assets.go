@@ -1557,3 +1557,141 @@ func scanAssets(rows *sql.Rows) ([]*Asset, error) {
 	}
 	return out, rows.Err()
 }
+
+// companyInClause renders a company_id IN (...) predicate from a list of ids, or
+// "false" when the list is empty (a restricted caller with no companies matches
+// nothing). Ids are int64 from the DB, so they are inlined safely.
+func companyInClause(companyIDs []int64) string {
+	if len(companyIDs) == 0 {
+		return "false"
+	}
+	parts := make([]string, len(companyIDs))
+	for i, id := range companyIDs {
+		parts[i] = fmt.Sprintf("%d", id)
+	}
+	return "company_id IN (" + strings.Join(parts, ",") + ")"
+}
+
+// HostsForCompanies returns the distinct hosts (domain, else ip) of the assets
+// owned by the given companies. Used to scope host-keyed traffic to a caller's
+// accessible companies (traffic rows have no company/owner column of their own).
+func (s *AssetStore) HostsForCompanies(companyIDs []int64) ([]string, error) {
+	if len(companyIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT COALESCE(NULLIF(domain,''), NULLIF(ip,''))
+FROM assets WHERE ` + companyInClause(companyIDs) + `
+  AND COALESCE(NULLIF(domain,''), NULLIF(ip,'')) IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// AssetIDsInCompanies narrows a caller-supplied list of asset ids to those owned
+// by the given companies. Backs the bulk-delete access check (asset ids are
+// sequential, so an unfiltered delete would be a cross-tenant destructive IDOR).
+func (s *AssetStore) AssetIDsInCompanies(ids, companyIDs []int64) ([]int64, error) {
+	if len(ids) == 0 || len(companyIDs) == 0 {
+		return nil, nil
+	}
+	idParts := make([]string, len(ids))
+	for i, id := range ids {
+		idParts[i] = fmt.Sprintf("%d", id)
+	}
+	rows, err := s.db.Query(`SELECT id FROM assets WHERE id IN (` + strings.Join(idParts, ",") +
+		`) AND ` + companyInClause(companyIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// CountsByTypeForCompany returns per-type asset counts for one company.
+func (s *AssetStore) CountsByTypeForCompany(companyID int64) (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets WHERE company_id = $1 GROUP BY type`, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTypeCounts(rows)
+}
+
+// CountsByTypeForCompanies returns per-type asset counts across a set of
+// companies (a restricted caller's accessible companies).
+func (s *AssetStore) CountsByTypeForCompanies(companyIDs []int64) (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT type, count(*) FROM assets WHERE ` + companyInClause(companyIDs) + ` GROUP BY type`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var t string
+		var n int
+		if err := rows.Scan(&t, &n); err != nil {
+			return nil, err
+		}
+		out[t] = n
+	}
+	return out, rows.Err()
+}
+
+// CountByCompaniesType counts assets of type typ across a set of companies.
+func (s *AssetStore) CountByCompaniesType(companyIDs []int64, typ string) (int, error) {
+	q := `SELECT count(*) FROM assets WHERE ` + companyInClause(companyIDs)
+	args := []any{}
+	if typ != "" {
+		args = append(args, typ)
+		q += fmt.Sprintf(` AND type = $%d`, len(args))
+	}
+	var n int
+	err := s.db.QueryRow(q, args...).Scan(&n)
+	return n, err
+}
+
+// QueryByCompaniesType lists assets of type typ across a set of companies (the
+// unscoped asset view for a non-admin, narrowed to its accessible companies).
+func (s *AssetStore) QueryByCompaniesType(companyIDs []int64, typ string, limit, offset int) ([]*Asset, error) {
+	q := `SELECT id, type, company_id, array_to_json(task_ids)::text,
+       COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
+       COALESCE(c_segment::text,''), port,
+       COALESCE(icp,''), array_to_json(bound_domains)::text, array_to_json(open_ports)::text, COALESCE(record_type,''),
+       array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
+       COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
+       COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
+       COALESCE(favicon_mmh3,''), status_code, content_length,
+       COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
+       COALESCE(method,''), array_to_json(params)::text, extra, last_seen::text
+FROM assets WHERE ` + companyInClause(companyIDs)
+	args := []any{}
+	if typ != "" {
+		args = append(args, typ)
+		q += fmt.Sprintf(` AND type = $%d`, len(args))
+	}
+	q += pageClause(&args, limit, offset)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanAssets(rows)
+}

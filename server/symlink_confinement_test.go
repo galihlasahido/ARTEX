@@ -138,7 +138,9 @@ func doJSONReq(t *testing.T, method, target string, payload any, h http.HandlerF
 			t.Fatal(err)
 		}
 	}
-	req := httptest.NewRequest(method, target, &body)
+	// Admin identity so the per-user wsAllowed gate does not mask the path
+	// confinement these tests exercise (handlers are driven directly here).
+	req := withAdmin(httptest.NewRequest(method, target, &body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h(rr, req)
@@ -159,7 +161,7 @@ func doUploadReq(t *testing.T, s *Server, dirPath, filename, content string) *ht
 	if err := mw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/workspace/upload?path="+url.QueryEscape(dirPath), &body)
+	req := withAdmin(httptest.NewRequest(http.MethodPost, "/api/workspace/upload?path="+url.QueryEscape(dirPath), &body))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rr := httptest.NewRecorder()
 	s.wsUpload(rr, req)
@@ -187,7 +189,7 @@ func TestWorkspaceListSymlinkConfinement(t *testing.T) {
 	}
 	for _, tc := range rejectCases {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspace/list?path="+url.QueryEscape(tc.path), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodGet, "/api/workspace/list?path="+url.QueryEscape(tc.path), nil))
 			rr := httptest.NewRecorder()
 			s.wsList(rr, req)
 			if rr.Code != http.StatusBadRequest {
@@ -199,7 +201,7 @@ func TestWorkspaceListSymlinkConfinement(t *testing.T) {
 
 	for _, okPath := range []string{"in-dir-rel", "in-dir-abs"} {
 		t.Run("allow_"+okPath, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspace/list?path="+url.QueryEscape(okPath), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodGet, "/api/workspace/list?path="+url.QueryEscape(okPath), nil))
 			rr := httptest.NewRecorder()
 			s.wsList(rr, req)
 			if rr.Code != http.StatusOK {
@@ -233,7 +235,7 @@ func TestWorkspaceReadSymlinkConfinement(t *testing.T) {
 	}
 	for _, tc := range rejectCases {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspace/read?path="+url.QueryEscape(tc.path), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodGet, "/api/workspace/read?path="+url.QueryEscape(tc.path), nil))
 			rr := httptest.NewRecorder()
 			s.wsRead(rr, req)
 			if rr.Code != http.StatusBadRequest {
@@ -258,7 +260,7 @@ func TestWorkspaceReadSymlinkConfinement(t *testing.T) {
 	}
 	for _, tc := range allowCases {
 		t.Run("allow_"+tc.path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspace/read?path="+url.QueryEscape(tc.path), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodGet, "/api/workspace/read?path="+url.QueryEscape(tc.path), nil))
 			rr := httptest.NewRecorder()
 			s.wsRead(rr, req)
 			if rr.Code != http.StatusOK {
@@ -420,7 +422,7 @@ func TestWorkspaceDeleteSymlinkConfinement(t *testing.T) {
 	}
 	for _, tc := range rejectCases {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path="+url.QueryEscape(tc.path), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path="+url.QueryEscape(tc.path), nil))
 			rr := httptest.NewRecorder()
 			s.wsDelete(rr, req)
 			if rr.Code != http.StatusBadRequest {
@@ -439,7 +441,7 @@ func TestWorkspaceDeleteSymlinkConfinement(t *testing.T) {
 
 	// Deleting an in-root symlink removes the symlink itself and preserves its target.
 	t.Run("allow_delete_inside_symlink", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path=in-file-rel", nil)
+		req := withAdmin(httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path=in-file-rel", nil))
 		rr := httptest.NewRecorder()
 		s.wsDelete(rr, req)
 		if rr.Code != http.StatusOK {
@@ -455,7 +457,7 @@ func TestWorkspaceDeleteSymlinkConfinement(t *testing.T) {
 
 	// Deleting a file through an inside directory symlink works.
 	t.Run("allow_delete_through_inside_dir_symlink", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path=in-dir-rel/nested.txt", nil)
+		req := withAdmin(httptest.NewRequest(http.MethodDelete, "/api/workspace/delete?path=in-dir-rel/nested.txt", nil))
 		rr := httptest.NewRecorder()
 		s.wsDelete(rr, req)
 		if rr.Code != http.StatusOK {
@@ -488,7 +490,7 @@ func TestWorkspaceDownloadSymlinkConfinement(t *testing.T) {
 	}
 	for _, tc := range rejectCases {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspace/download?path="+url.QueryEscape(tc.path), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodGet, "/api/workspace/download?path="+url.QueryEscape(tc.path), nil))
 			rr := httptest.NewRecorder()
 			s.wsDownload(rr, req)
 			if rr.Code != http.StatusBadRequest {
@@ -507,7 +509,7 @@ func TestWorkspaceDownloadSymlinkConfinement(t *testing.T) {
 		{"in-dir-rel/nested.txt", "NESTED_OK"},
 	} {
 		t.Run("allow_"+tc.path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/workspace/download?path="+url.QueryEscape(tc.path), nil)
+			req := withAdmin(httptest.NewRequest(http.MethodGet, "/api/workspace/download?path="+url.QueryEscape(tc.path), nil))
 			rr := httptest.NewRecorder()
 			s.wsDownload(rr, req)
 			if rr.Code != http.StatusOK {

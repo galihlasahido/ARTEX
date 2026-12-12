@@ -1593,6 +1593,38 @@ func (t *Traffic) Meta(id string) (ExchangeMeta, error) {
 	return m, nil
 }
 
+// HostForExchange returns the host of one exchange (empty string if the id is
+// unknown), so per-user traffic access can be gated on an exchange's host.
+func (t *Traffic) HostForExchange(id string) (string, error) {
+	var host string
+	err := t.db.QueryRow(`SELECT host FROM exchanges WHERE id=?`, id).Scan(&host)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return host, err
+}
+
+// HostsForBlob returns the distinct hosts of every exchange whose request or
+// response body is stored under the given blob hash, so blob access can be gated
+// on whether any of a caller's accessible hosts stored it.
+func (t *Traffic) HostsForBlob(hash string) ([]string, error) {
+	rows, err := t.db.Query(`SELECT DISTINCT e.host FROM exchange_bodies b
+JOIN exchanges e ON e.id=b.id WHERE b.req_blob=? OR b.resp_blob=?`, hash, hash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // Get returns the full request/response text of one exchange. Bodies come from
 // the database; rows recorded before bodies moved into SQLite carry a non-empty
 // path and are read from the legacy on-disk tree instead, so history stays

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 // TestChatCompanyOwnerFromContext proves the per-user company attribution of the
 // task-less (chat / orchestrator) ToolSet: companyOwner reads the owner from the
-// run context (WithChatOwner), so a company created in a user's chat belongs to
+// run context (WithChatCompanyAccess), so a company created in a user's chat belongs to
 // that user, not the ARTEX bootstrap, and list_companies in that chat shows only
 // the user's own companies. This is the shared buildDomainReg ToolSet, so the
 // owner can only travel in ctx — exactly the path a conversation run uses.
@@ -29,7 +31,7 @@ func TestChatCompanyOwnerFromContext(t *testing.T) {
 	defer d.Exec(`DELETE FROM companies WHERE name IN ($1,$2,$3)`, nameB, nameA, nameArtex)
 
 	// insert_company run inside B's chat: the owner is carried in ctx.
-	ctxB := WithChatOwner(context.Background(), ownerB)
+	ctxB := WithChatCompanyAccess(context.Background(), db.CompanyAccess{Owner: ownerB})
 	in, _ := json.Marshal(map[string]any{"company": nameB, "scope": "b.example.com"})
 	res, err := ts.addCompanyScope().Call(ctxB, in, nil)
 	if err != nil || res.IsError {

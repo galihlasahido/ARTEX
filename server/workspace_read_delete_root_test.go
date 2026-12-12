@@ -32,7 +32,10 @@ func swapDirToSymlink(t *testing.T, dir, target string) func() {
 
 func wsDo(t *testing.T, method, target string, h http.HandlerFunc) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, target, nil)
+	// These tests exercise the resolver's path confinement in isolation; drive it
+	// as an admin so the per-user wsAllowed gate (which denies non-task root paths
+	// to a 'user') does not mask the confinement behavior under test.
+	req := withAdmin(httptest.NewRequest(method, target, nil))
 	rr := httptest.NewRecorder()
 	h(rr, req)
 	return rr

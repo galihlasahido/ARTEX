@@ -97,3 +97,48 @@ func companyIDSet(ids map[int64]bool) []int64 {
 	}
 	return out
 }
+
+// chatCompanyAccessForOwner resolves the company-visibility set for a chat run
+// from its owner username (there is no HTTP request at agent-run time). The
+// ARTEX bootstrap owner and any admin user see every company, as on HTTP; a
+// regular user sees its own and its groups'.
+func (s *Server) chatCompanyAccessForOwner(owner string) db.CompanyAccess {
+	if owner == "" || strings.EqualFold(owner, bootstrapAdmin) {
+		return db.CompanyAccess{Admin: true, Owner: bootstrapAdmin}
+	}
+	var gids []int64
+	if s.m != nil && s.m.PG() != nil {
+		gids, _ = s.m.PG().GroupsForUser(owner)
+	}
+	if rec, ok := s.lookupUser(owner); ok && rec.role == roleAdmin {
+		return db.CompanyAccess{Admin: true, Owner: owner, GroupIDs: gids}
+	}
+	return db.CompanyAccess{Owner: owner, GroupIDs: gids}
+}
+
+// accessibleTrafficHosts returns the hosts a caller may see traffic for (the
+// hosts of its accessible companies' assets) and whether the caller is
+// restricted. Traffic has no owner column, so host membership is the only lever;
+// a restricted caller with no hosts sees nothing. Admin → (nil, false).
+func (s *Server) accessibleTrafficHosts(r *http.Request) (hosts []string, restricted bool) {
+	ids, restricted := s.accessibleCompanyIDs(r)
+	if !restricted {
+		return nil, false
+	}
+	if s.m == nil || s.m.PG() == nil {
+		return nil, true
+	}
+	hosts, _ = s.m.PG().Assets().HostsForCompanies(companyIDSet(ids))
+	return hosts, true
+}
+
+// hostAllowed reports whether host is in the restricted caller's accessible set
+// (exact, case-insensitive match on the stored host string).
+func hostAllowed(host string, hosts []string) bool {
+	for _, h := range hosts {
+		if strings.EqualFold(h, host) {
+			return true
+		}
+	}
+	return false
+}

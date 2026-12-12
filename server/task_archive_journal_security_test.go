@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,13 +21,14 @@ func TestTaskArchiveStageJournalRejectsHostilePaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &Server{m: &Manager{dir: dir}}
+		req := withAdmin(httptest.NewRequest("GET", "/", nil))
 		for _, rel := range []string{
 			"archives",
 			"archives/tasks/.staging/1/journal.json",
 			"ARCHIVES/tasks/.staging/1/journal.json",
 			"archives./tasks/.staging/1/journal.json",
 		} {
-			if _, ok := s.wsResolveConfined(rel); ok {
+			if _, ok := s.wsResolveConfined(req, rel, false); ok {
 				t.Fatalf("wsResolveConfined(%q) succeeded, want refusal", rel)
 			}
 		}
