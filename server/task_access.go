@@ -264,3 +264,145 @@ func (s *Server) accessibleFindingIDs(r *http.Request, ids []int64) []int64 {
 	}
 	return out
 }
+
+// taskScope is a caller's set of accessible task ids, computed once per request.
+// Operator-data pages (approvals, tool execution, LLM records) list rows across
+// every task; a non-admin may see only the rows of tasks it owns or shares a
+// group with, so these handlers narrow their queries through a taskScope rather
+// than a group lookup per row. GroupsForUser is read once here.
+type taskScope struct {
+	admin bool
+	ids   map[string]bool // accessible task ids (empty for an admin — admin short-circuits)
+	exps  map[int64]bool  // the same tasks' exploration ids (for command/tool-execution scoping)
+	convs map[int64]bool  // the caller's own chat conversation ids (for chat-originated approvals)
+}
+
+// requestTaskScope builds the caller's task scope. An absent identity is treated
+// as a restricted caller with no accessible tasks (fail closed).
+func (s *Server) requestTaskScope(r *http.Request) taskScope {
+	p, ok := identityFrom(r.Context())
+	if !ok {
+		return taskScope{ids: map[string]bool{}, exps: map[int64]bool{}}
+	}
+	if p.admin() {
+		return taskScope{admin: true}
+	}
+	gids, _ := s.m.PG().GroupsForUser(p.username)
+	groups := make(map[int64]bool, len(gids))
+	for _, g := range gids {
+		groups[g] = true
+	}
+	ids := map[string]bool{}
+	exps := map[int64]bool{}
+	for _, t := range s.m.List() {
+		own := t.Owner != "" && strings.EqualFold(t.Owner, p.username)
+		if !own {
+			if gid := t.groupID(); gid == nil || !groups[*gid] {
+				continue
+			}
+		}
+		ids[t.ID] = true
+		exps[t.ExpID] = true
+	}
+	convs := map[int64]bool{}
+	if s.m.PG() != nil {
+		if cids, err := s.m.PG().ConversationIDsForOwner(p.username); err == nil {
+			for _, id := range cids {
+				convs[id] = true
+			}
+		}
+	}
+	return taskScope{ids: ids, exps: exps, convs: convs}
+}
+
+// restricted reports whether the caller is narrowed to a subset of tasks.
+func (sc taskScope) restricted() bool { return !sc.admin }
+
+// allowsTask reports whether the caller may see data belonging to task id.
+func (sc taskScope) allowsTask(id string) bool { return sc.admin || sc.ids[id] }
+
+// allowsPending reports whether the caller may see an approval row. A
+// task-originated approval is scoped to the caller's tasks; a chat-originated
+// approval (nil task_id) is scoped to the caller's own conversations. A row with
+// neither is admin-only.
+func (sc taskScope) allowsPending(taskID *string, convID *int64) bool {
+	if sc.admin {
+		return true
+	}
+	if taskID != nil {
+		return sc.ids[*taskID]
+	}
+	return convID != nil && sc.convs[*convID]
+}
+
+// convIDList returns the caller's own conversation ids (unordered).
+func (sc taskScope) convIDList() []int64 {
+	out := make([]int64, 0, len(sc.convs))
+	for id := range sc.convs {
+		out = append(out, id)
+	}
+	return out
+}
+
+// allowsOptionalTask reports whether the caller may see a row tied to taskID.
+// An empty id means the row has no owning task (chat / system LLM calls, whose
+// request/response bodies would leak across users), so it is admin-only.
+func (sc taskScope) allowsOptionalTask(taskID string) bool {
+	if sc.admin {
+		return true
+	}
+	return taskID != "" && sc.ids[taskID]
+}
+
+// dbScope projects the request scope onto the db layer for cross-task operator
+// listings (tool executions, LLM records).
+func (sc taskScope) dbScope() db.Scope {
+	return db.Scope{Restrict: sc.restricted(), ExpIDs: sc.expIDList(), TaskIDs: sc.taskIDList()}
+}
+
+// taskIDList returns the accessible task ids (unordered); empty for a restricted
+// caller with no tasks.
+func (sc taskScope) taskIDList() []string {
+	out := make([]string, 0, len(sc.ids))
+	for id := range sc.ids {
+		out = append(out, id)
+	}
+	return out
+}
+
+// expIDList returns the accessible tasks' exploration ids (unordered).
+func (sc taskScope) expIDList() []int64 {
+	out := make([]int64, 0, len(sc.exps))
+	for id := range sc.exps {
+		out = append(out, id)
+	}
+	return out
+}
+
+// canAccessConversation reports whether the caller owns (or is admin for) a chat
+// conversation. An absent identity, an unknown conversation, or a non-owner
+// non-admin is denied (fail closed).
+func (s *Server) canAccessConversation(r *http.Request, convID int64) bool {
+	p, ok := identityFrom(r.Context())
+	if !ok {
+		return false
+	}
+	if p.admin() {
+		return true
+	}
+	if s.m == nil || s.m.PG() == nil {
+		return false
+	}
+	owner, err := s.m.PG().ConversationOwner(convID)
+	return err == nil && owner != "" && strings.EqualFold(owner, p.username)
+}
+
+// canAccessConversationOwner is canAccessConversation for an already-loaded
+// conversation (no second DB read): admin, or the owner, passes.
+func (s *Server) canAccessConversationOwner(r *http.Request, c *db.Conversation) bool {
+	p, ok := identityFrom(r.Context())
+	if !ok {
+		return false
+	}
+	return p.admin() || (c.Owner != "" && strings.EqualFold(c.Owner, p.username))
+}

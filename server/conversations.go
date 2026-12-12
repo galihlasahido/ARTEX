@@ -57,7 +57,12 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	cs, err := pg.ListConversations()
+	// A 'user' sees only its own chats; an admin (empty owner) sees all.
+	owner := ""
+	if p, ok := identityFrom(r.Context()); ok && !p.admin() {
+		owner = p.username
+	}
+	cs, err := pg.ListConversationsForOwner(owner)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -117,7 +122,12 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("Title must be at most %d characters", maxConversationTitleRunes))
 		return
 	}
-	c, err := pg.CreateConversationGated(req.AgentKey, title, req.LLMProfileID, req.TargetGate)
+	// The chat belongs to the user that opened it (empty → ARTEX in the DB).
+	owner := ""
+	if p, ok := identityFrom(r.Context()); ok {
+		owner = p.username
+	}
+	c, err := pg.CreateConversationOwned(req.AgentKey, title, req.LLMProfileID, req.TargetGate, owner)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -165,7 +175,11 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 		writeErr(w, 500, err.Error())
 		return nil, nil, false
 	}
-	if c == nil {
+	// A 'user' may reach only its own chat; another owner's id is a 404 so it is
+	// not even revealed to exist. This one check gates every /api/conversations/
+	// {id}... route (rename, profile, delete, messages, send, stop, detail,
+	// target-pins, side-questions) since they all resolve through convByID.
+	if c == nil || !s.canAccessConversationOwner(r, c) {
 		writeErr(w, 404, "conversation not found")
 		return nil, nil, false
 	}
@@ -608,6 +622,10 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	gate := c.TargetGate
 	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, Enabled: func() bool { return gate },
 		WaitBound: intercept.DefaultTargetWaitBound, Interceptor: s.m.interceptor})
+	// Companies this chat creates belong to the conversation's owner, not the
+	// ARTEX bootstrap (the chat ToolSet is shared and task-less, so the owner can
+	// only travel in ctx). A system/trigger chat owned by ARTEX is a no-op.
+	gctx = agent.WithChatOwner(gctx, c.Owner)
 	// On a manual stop ctx is cancelled; Chat already emits a clean "stopped by the user"
 	// step, so skip the raw-error entry — only surface genuine failures.
 	if _, err := ca.Chat(gctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit); err != nil {

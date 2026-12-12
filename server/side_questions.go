@@ -225,7 +225,9 @@ func (s *Server) sideParent(w http.ResponseWriter, r *http.Request, kind string)
 			writeErr(w, 500, err.Error())
 			return p, false
 		}
-		if c == nil {
+		// A 'user' may reach only its own chat's side-questions; another owner's
+		// id is a 404 so it is not revealed to exist.
+		if c == nil || !s.canAccessConversationOwner(r, c) {
 			writeErr(w, 404, "conversation not found")
 			return p, false
 		}

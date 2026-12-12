@@ -80,7 +80,7 @@ func setRetestProvider(s *Server, p retestProvider) {
 }
 
 func retestRequest(handler http.HandlerFunc, method string, id int64, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, "/", strings.NewReader(body))
+	r := withAdmin(httptest.NewRequest(method, "/", strings.NewReader(body)))
 	r.SetPathValue("id", strconv.FormatInt(id, 10))
 	w := httptest.NewRecorder()
 	handler(w, r)

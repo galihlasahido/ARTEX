@@ -454,7 +454,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			"reason":  str("attribution basis (evidence/source); required"),
 			"logo":    str("company logo URL (optional; only effective when creating a new company)"),
 		}, "company", "scope"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.cs == nil {
 				return actool.Errorf("add_company_scope is not enabled: CompanyStore is not initialized"), nil
 			}
@@ -470,7 +470,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			if strings.TrimSpace(a.Company) == "" {
 				return actool.Errorf("company must not be empty"), nil
 			}
-			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo, t.companyOwner())
+			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo, t.companyOwner(ctx))
 			if err != nil {
 				return actool.Errorf("failed to create/get company: " + err.Error()), nil
 			}
@@ -663,7 +663,7 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 		obj(map[string]any{
 			"search": str("fuzzy filter by company name (optional, case-insensitive); empty returns all"),
 		}),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.cs == nil {
 				return actool.Errorf("list_companies is not enabled: CompanyStore is not initialized"), nil
 			}
@@ -671,7 +671,7 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 				Search string `json:"search"`
 			}
 			_ = json.Unmarshal(in, &a)
-			cos, err := t.cs.ListCompanies(db.CompanyAccess{Owner: t.companyOwner()})
+			cos, err := t.cs.ListCompanies(db.CompanyAccess{Owner: t.companyOwner(ctx)})
 			if err != nil {
 				return actool.Errorf("failed to query companies: " + err.Error()), nil
 			}

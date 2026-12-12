@@ -3,8 +3,79 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// Scope restricts a cross-task operator query (tool executions, LLM records) to
+// the tasks a caller may see. Restrict is false for an admin (no restriction);
+// otherwise ExpIDs / TaskIDs are the caller's accessible exploration and task
+// ids, and an empty accessible set renders a literal false (sees nothing).
+type Scope struct {
+	Restrict bool
+	ExpIDs   []int64
+	TaskIDs  []string
+}
+
+// expCondition is the SQL exploration-id restriction for col ("" when
+// unrestricted); an empty accessible set yields a literal false.
+func (sc Scope) expCondition(col string) string {
+	if !sc.Restrict {
+		return ""
+	}
+	if len(sc.ExpIDs) == 0 {
+		return "false"
+	}
+	parts := make([]string, len(sc.ExpIDs))
+	for i, v := range sc.ExpIDs {
+		parts[i] = strconv.FormatInt(v, 10)
+	}
+	return col + " IN (" + strings.Join(parts, ",") + ")"
+}
+
+// taskInList renders the caller's accessible task ids as a SQL list, or "" when
+// none are numeric. Task ids come from the registry and are numeric, so they are
+// inlined (as db/findings.go does for group ids).
+func (sc Scope) taskInList() string {
+	nums := make([]string, 0, len(sc.TaskIDs))
+	for _, id := range sc.TaskIDs {
+		if isNumericID(id) {
+			nums = append(nums, "'"+id+"'")
+		}
+	}
+	if len(nums) == 0 {
+		return ""
+	}
+	return strings.Join(nums, ",")
+}
+
+// recordCondition is the SQL task-scope restriction for a task_id column that
+// may be empty (llm_records). Rows with no owning task (chat / system calls,
+// whose bodies would otherwise leak across users) are admin-only, so a restricted
+// caller sees only its own tasks' records.
+func (sc Scope) recordCondition(col string) string {
+	if !sc.Restrict {
+		return ""
+	}
+	if list := sc.taskInList(); list != "" {
+		return col + " IN (" + list + ")"
+	}
+	return "false" // no accessible task → no records
+}
+
+// isNumericID reports whether s is a non-empty run of ASCII digits (a task id).
+func isNumericID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 // CommandRecord is a paired tool_use + tool_result from the activity table
 // (any tool, not just Bash). Command holds the raw tool input (JSON).
@@ -22,7 +93,7 @@ type CommandRecord struct {
 // commandFilter builds the WHERE clause shared by the tool-execution list and
 // its per-tool tally, so the summary always describes exactly the rows the table
 // pages through. Returns the clause, its args, and the next placeholder index.
-func commandFilter(expID *int64, q string) (string, []any, int) {
+func commandFilter(expID *int64, q string, sc Scope) (string, []any, int) {
 	where := `WHERE u.kind = 'tool_use'`
 	args := []any{}
 	argN := 1
@@ -37,6 +108,11 @@ func commandFilter(expID *int64, q string) (string, []any, int) {
 		args = append(args, "%"+q+"%")
 		argN++
 	}
+	// Per-user scope: a restricted caller sees only its own / group tasks' tool
+	// executions (by exploration id); an empty accessible set yields false.
+	if cond := sc.expCondition("u.exploration_id"); cond != "" {
+		where += " AND " + cond
+	}
 	return where, args, argN
 }
 
@@ -50,8 +126,8 @@ type ToolStat struct {
 // ToolStats counts executions grouped by tool under the same filters
 // ListCommands takes. Unpaginated on purpose: the tally describes the whole
 // filtered set, not the page currently on screen.
-func (d *DB) ToolStats(expID *int64, q string) ([]ToolStat, error) {
-	where, args, _ := commandFilter(expID, q)
+func (d *DB) ToolStats(expID *int64, q string, sc Scope) ([]ToolStat, error) {
+	where, args, _ := commandFilter(expID, q, sc)
 
 	rows, err := d.Query(`
 SELECT COALESCE(NULLIF(u.tool,''),'-') AS tool, COUNT(*) AS total,
@@ -80,7 +156,7 @@ ORDER BY total DESC, tool ASC`, args...)
 // ListCommands returns tool executions (tool_use + paired tool_result) across all
 // explorations, with optional filtering and pagination. Covers every tool, not
 // just Bash; q matches the tool name or its input.
-func (d *DB) ListCommands(expID *int64, q string, page, size int) ([]CommandRecord, int, error) {
+func (d *DB) ListCommands(expID *int64, q string, page, size int, sc Scope) ([]CommandRecord, int, error) {
 	if size <= 0 {
 		size = 50
 	}
@@ -89,7 +165,7 @@ func (d *DB) ListCommands(expID *int64, q string, page, size int) ([]CommandReco
 	}
 	offset := page * size
 
-	where, args, argN := commandFilter(expID, q)
+	where, args, argN := commandFilter(expID, q, sc)
 
 	// count
 	var total int
@@ -175,7 +251,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 }
 
 // ListLLMRecords returns paginated LLM records with optional filters.
-func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
+func (d *DB) ListLLMRecords(model, session, task string, page, size int, sc Scope) ([]LLMRecord, int, error) {
 	if size <= 0 {
 		size = 50
 	}
@@ -201,6 +277,11 @@ func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMR
 		where += fmt.Sprintf(` AND COALESCE(task_id,'') = $%d`, argN)
 		args = append(args, task)
 		argN++
+	}
+	// Per-user scope: a restricted caller sees only its own / group tasks'
+	// records; records with no owning task (chat / system calls) are admin-only.
+	if cond := sc.recordCondition("task_id"); cond != "" {
+		where += " AND " + cond
 	}
 
 	var total int
@@ -252,9 +333,19 @@ type LLMTask struct {
 
 // LLMTasks returns distinct non-empty task_ids with record counts, most recent
 // first — powers the LLM-records page's task picker.
-func (d *DB) LLMTasks() ([]LLMTask, error) {
+func (d *DB) LLMTasks(sc Scope) ([]LLMTask, error) {
+	where := `WHERE COALESCE(task_id,'') <> ''`
+	if sc.Restrict {
+		// A restricted caller sees only its own / group tasks in the picker; an
+		// empty accessible set yields no tasks.
+		if list := sc.taskInList(); list != "" {
+			where += ` AND task_id IN (` + list + `)`
+		} else {
+			where += ` AND false`
+		}
+	}
 	rows, err := d.Query(`SELECT task_id, COUNT(*) AS n FROM llm_records
-WHERE COALESCE(task_id,'') <> '' GROUP BY task_id ORDER BY MAX(id) DESC`)
+` + where + ` GROUP BY task_id ORDER BY MAX(id) DESC`)
 	if err != nil {
 		return nil, err
 	}

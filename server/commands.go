@@ -15,7 +15,7 @@ func (s *Server) pgListCommands(w http.ResponseWriter, r *http.Request) {
 	size := atoiDefault(q.Get("size"), 50)
 	keyword := q.Get("q")
 
-	records, total, err := s.m.PG().ListCommands(commandTaskFilter(q.Get("task")), keyword, page, size)
+	records, total, err := s.m.PG().ListCommands(commandTaskFilter(q.Get("task")), keyword, page, size, s.requestTaskScope(r).dbScope())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -33,7 +33,7 @@ func (s *Server) pgToolStats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"stats": []db.ToolStat{}})
 		return
 	}
-	stats, err := pg.ToolStats(commandTaskFilter(q.Get("task")), q.Get("q"))
+	stats, err := pg.ToolStats(commandTaskFilter(q.Get("task")), q.Get("q"), s.requestTaskScope(r).dbScope())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -63,7 +63,7 @@ func (s *Server) pgListLLMRecords(w http.ResponseWriter, r *http.Request) {
 	session := q.Get("session")
 	task := q.Get("task")
 
-	records, total, err := s.m.PG().ListLLMRecords(model, session, task, page, size)
+	records, total, err := s.m.PG().ListLLMRecords(model, session, task, page, size, s.requestTaskScope(r).dbScope())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -79,6 +79,10 @@ func (s *Server) pgTokenByModel(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.URL.Query().Get("task"))
 	if id == "" {
 		writeErr(w, 400, "missing task")
+		return
+	}
+	if !s.requestTaskScope(r).allowsTask(id) {
+		writeErr(w, 403, "you do not have access to this task")
 		return
 	}
 	pg := s.m.PG()
@@ -121,7 +125,7 @@ func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 // pgLLMTasks returns distinct recorded tasks with counts, for the page's task
 // picker (pick a task → filter the list, then delete its conversations).
 func (s *Server) pgLLMTasks(w http.ResponseWriter, r *http.Request) {
-	tasks, err := s.m.PG().LLMTasks()
+	tasks, err := s.m.PG().LLMTasks(s.requestTaskScope(r).dbScope())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -135,6 +139,10 @@ func (s *Server) pgDeleteLLMRecords(w http.ResponseWriter, r *http.Request) {
 	task := strings.TrimSpace(r.URL.Query().Get("task"))
 	if task == "" {
 		writeErr(w, 400, "missing task")
+		return
+	}
+	if !s.requestTaskScope(r).allowsTask(task) {
+		writeErr(w, 403, "you do not have access to this task")
 		return
 	}
 	n, err := s.m.PG().DeleteLLMRecords(task)
@@ -155,6 +163,10 @@ func (s *Server) pgGetLLMRecord(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.m.PG().GetLLMRecord(id)
 	if err != nil {
 		writeErr(w, 404, "not found")
+		return
+	}
+	if !s.requestTaskScope(r).allowsOptionalTask(rec.TaskID) {
+		writeErr(w, 403, "you do not have access to this record")
 		return
 	}
 	writeJSON(w, 200, rec)

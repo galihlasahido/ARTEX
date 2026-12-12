@@ -296,8 +296,12 @@ func firstAudit(audits []*InterceptAudit) any {
 
 // ListAllIntercepts returns up to limit intercept_pending rows (newest first)
 // joined with conversation and rule info.
-func (d *DB) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
-	rows, err := d.Query(approvalRowSelect+` ORDER BY ip.created_at DESC LIMIT $1`, limit)
+func (d *DB) ListAllIntercepts(limit int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, error) {
+	where := ""
+	if cond := filter.restrictCondition(); cond != "" {
+		where = " WHERE " + cond
+	}
+	rows, err := d.Query(approvalRowSelect+where+` ORDER BY ip.created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +323,51 @@ type InterceptApprovalFilter struct {
 	Status         string
 	DecisionSource string
 	DecidedBy      string
+
+	// Restrict narrows the result to a non-admin caller's own tasks: rows whose
+	// task_id is in TaskIDs, plus conversation rows whose conversation_id is in
+	// ConvIDs. Admin callers leave Restrict false and see everything. These are
+	// set by the server from the request, never from user input.
+	Restrict bool
+	TaskIDs  []string
+	ConvIDs  []int64 // the caller's own chat conversation ids (chat approvals)
+}
+
+// UserFilters reports whether any user-facing filter (status / source / actor)
+// is set. The server-side task restriction is ignored, so the history
+// endpoint's unfiltered fast path still applies under per-user scoping.
+func (f InterceptApprovalFilter) UserFilters() bool {
+	return f.Status != "" || f.DecisionSource != "" || f.DecidedBy != ""
+}
+
+// restrictCondition returns the SQL scope condition for a non-admin caller, or
+// "" for an admin. The task ids are validated numeric literals and the
+// conversation ids are int64, so the condition is inlined safely (no args).
+func (f InterceptApprovalFilter) restrictCondition() string {
+	if !f.Restrict {
+		return ""
+	}
+	var ors []string
+	nums := make([]string, 0, len(f.TaskIDs))
+	for _, id := range f.TaskIDs {
+		if isNumericID(id) {
+			nums = append(nums, "'"+id+"'")
+		}
+	}
+	if len(nums) > 0 {
+		ors = append(ors, "ip.task_id IN ("+strings.Join(nums, ",")+")")
+	}
+	if len(f.ConvIDs) > 0 {
+		cids := make([]string, len(f.ConvIDs))
+		for i, id := range f.ConvIDs {
+			cids[i] = fmt.Sprintf("%d", id)
+		}
+		ors = append(ors, "ip.conversation_id IN ("+strings.Join(cids, ",")+")")
+	}
+	if len(ors) == 0 {
+		return "false" // restricted caller with no tasks and no chats sees nothing
+	}
+	return "(" + strings.Join(ors, " OR ") + ")"
 }
 
 // ListAllInterceptsPage returns one 1-based page and the total matching count.
@@ -376,6 +425,11 @@ func (d *DB) listInterceptsPage(taskID string, page, size int, filter InterceptA
 	// decision_source would let decided_by=model match human decisions and
 	// timeouts recorded before the column existed.
 	add("ip.decided_by", filter.DecidedBy)
+	// Per-user scope: a non-admin caller sees only its own / group tasks' and own
+	// chats' approvals. The condition is self-contained (validated literals).
+	if cond := filter.restrictCondition(); cond != "" {
+		conditions = append(conditions, cond)
+	}
 	where := ""
 	if len(conditions) > 0 {
 		where = " WHERE " + strings.Join(conditions, " AND ")
