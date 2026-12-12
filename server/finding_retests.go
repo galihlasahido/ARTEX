@@ -28,6 +28,25 @@ func (s *Server) listActiveFindingRetests(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// A 'user' sees only the active retests of findings it can reach; this is a
+	// collection route (no {id}), so it is not covered by findingAccessOK.
+	if p, ok := identityFrom(r.Context()); ok && !p.admin() {
+		ids := make([]int64, 0, len(items))
+		for _, it := range items {
+			ids = append(ids, it.FindingID)
+		}
+		allowed := make(map[int64]bool, len(ids))
+		for _, id := range s.accessibleFindingIDs(r, ids) {
+			allowed[id] = true
+		}
+		kept := items[:0]
+		for _, it := range items {
+			if allowed[it.FindingID] {
+				kept = append(kept, it)
+			}
+		}
+		items = kept
+	}
 	writeJSON(w, 200, map[string]any{"retests": items})
 }
 

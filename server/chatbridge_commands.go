@@ -226,7 +226,9 @@ func (s *Server) bridgeText(ctx context.Context, req chatbridge.Request) string 
 	if t == nil {
 		return reply
 	}
-	agentMessage, err := composeChatMentionMessage(s.m.pg, req.Args)
+	// The chat bridge is a trusted operator path (its own access is gated
+	// elsewhere), so references are not per-user filtered here: allow = nil.
+	agentMessage, err := composeChatMentionMessage(s.m.pg, req.Args, nil)
 	if err != nil {
 		return "Could not send the message: " + err.Error()
 	}

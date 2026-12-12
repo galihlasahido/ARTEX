@@ -396,7 +396,7 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		writeErr(w, 429, "side-question requests hit the concurrency limit, please retry later")
 		return
 	}
-	agentQuestion, ok := s.prepareChatMentionMessage(w, in.Question)
+	agentQuestion, ok := s.prepareChatMentionMessage(w, r, in.Question)
 	if !ok {
 		return
 	}

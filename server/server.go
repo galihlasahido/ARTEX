@@ -2543,8 +2543,10 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// With page/limit → server-side pagination {items,total,...}; without → a bare array (for dashboard aggregation,
 		// same compat policy as the intents endpoint). Filtering/sorting is pushed down to SQL uniformly, and the bare
 		// array honours the filters too: the dashboard narrows by the active company through asset_scope.
+		filter := findingFilterFromQuery(q)
+		s.restrictFindingFilter(r, &filter) // a 'user' sees only its own / group findings
 		if q.Get("page") == "" && q.Get("limit") == "" {
-			fs, _ := s.m.pg.ListFindingsFiltered(findingFilterFromQuery(q), 500)
+			fs, _ := s.m.pg.ListFindingsFiltered(filter, 500)
 			assets := s.resolveFindingAssets(fs)
 			out := make([]FindingDTO, 0, len(fs))
 			for _, f := range fs {
@@ -2555,7 +2557,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		}
 		page := findingPaginationParam(q.Get("page"), 1, 0)
 		limit := findingPaginationParam(q.Get("limit"), 20, 200)
-		fs, total, err := s.m.pg.ListFindingsPage(findingFilterFromQuery(q), page, limit)
+		fs, total, err := s.m.pg.ListFindingsPage(filter, page, limit)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -2571,6 +2573,12 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(taskParam)
 	if t == nil {
 		writeJSON(w, 200, []any{})
+		return
+	}
+	// The ?task= view reads one task's findings directly, outside the owner
+	// filter above, so a 'user' must own (or share a group with) that task.
+	if s.deniesTask(r, t) {
+		writeErr(w, 403, "you do not have access to this task")
 		return
 	}
 	f, err := t.Store.ListByKind(db.KindFinding, 200)
@@ -2672,8 +2680,11 @@ func (s *Server) resolveAssetIDs(ids []int64) map[int64]*db.Asset {
 // findingStats serves the whole-table aggregates (stat cards + vuln-class filter)
 // for the paginated Findings page.
 func (s *Server) findingStats(w http.ResponseWriter, r *http.Request) {
-	// company narrows the cards to the sidebar's company, with the list's rule.
-	st, err := s.m.pg.FindingStatsForCompany(r.URL.Query().Get("company"))
+	// company narrows the cards to the sidebar's company, with the list's rule;
+	// a 'user' also sees only its own / group findings.
+	f := db.FindingFilter{Company: r.URL.Query().Get("company")}
+	s.restrictFindingFilter(r, &f)
+	st, err := s.m.pg.FindingStatsForCompany(f)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -2758,6 +2769,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.restrictFindingFilter(r, &filter) // a 'user' exports only its own / group findings (all scopes, incl. selected ids)
 	fs, err := s.m.pg.ListFindingsForExport(filter, ids)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -3009,7 +3021,7 @@ func (s *Server) bulkPatchFindingStatus(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "bad status: "+body.Status)
 		return
 	}
-	ids := normalizeFindingIDs(body.IDs, maxBulkFindingStatus)
+	ids := s.accessibleFindingIDs(r, normalizeFindingIDs(body.IDs, maxBulkFindingStatus))
 	if len(ids) == 0 {
 		writeErr(w, 400, "no finding ids")
 		return
@@ -3064,7 +3076,7 @@ func (s *Server) bulkPatchFindingReportState(w http.ResponseWriter, r *http.Requ
 		writeErr(w, 400, "bad report_state: "+body.ReportState)
 		return
 	}
-	ids := normalizeFindingIDs(body.IDs, maxBulkFindingStatus)
+	ids := s.accessibleFindingIDs(r, normalizeFindingIDs(body.IDs, maxBulkFindingStatus))
 	if len(ids) == 0 {
 		writeErr(w, 400, "no finding ids")
 		return
@@ -4750,7 +4762,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	agentMessage, ok := s.prepareChatMentionMessage(w, req.Message)
+	agentMessage, ok := s.prepareChatMentionMessage(w, r, req.Message)
 	if !ok {
 		return
 	}

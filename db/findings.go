@@ -201,6 +201,15 @@ type FindingFilter struct {
 	// Empty = do not filter by company. An AssetScope of c:<id> means the same.
 	Company string
 
+	// RestrictOwner / RestrictGroupIDs scope the result to one user's reach: when
+	// RestrictOwner is set, only findings whose task is owned by that user or
+	// belongs to one of RestrictGroupIDs are returned; findings with no task are
+	// excluded. Set from the request identity by restrictFindingFilter for a
+	// non-admin caller; left empty for an admin (no restriction). Group ids come
+	// from the DB (trusted), so they go into the SQL as formatted integers.
+	RestrictOwner    string
+	RestrictGroupIDs []int64
+
 	// The three below are resolved from AssetScope by applyAssetScope; callers
 	// do not set them.
 	assetIDs  []int64 // all asset ids in the subtree
@@ -290,6 +299,21 @@ func (f FindingFilter) where() (string, []any) {
 				WHERE ts.task_id = f.task_id AND ts.kind = 'company' AND ts.company_id = $%d
 			)))`, anchored, len(args)))
 	}
+	// Per-user isolation: narrow to findings whose task this caller owns, or that
+	// is in one of its groups. A finding with no task (t.owner is NULL) matches
+	// neither and is excluded. Group ids are trusted DB values, formatted inline.
+	if f.RestrictOwner != "" {
+		args = append(args, f.RestrictOwner)
+		cond := fmt.Sprintf("lower(t.owner) = lower($%d)", len(args))
+		if len(f.RestrictGroupIDs) > 0 {
+			ids := make([]string, len(f.RestrictGroupIDs))
+			for i, g := range f.RestrictGroupIDs {
+				ids[i] = strconv.FormatInt(g, 10)
+			}
+			cond = fmt.Sprintf("(%s OR t.group_id IN (%s))", cond, strings.Join(ids, ","))
+		}
+		conds = append(conds, cond)
+	}
 	if query := strings.TrimSpace(f.Query); query != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
 		args = append(args, "%"+escaped+"%")
@@ -306,6 +330,61 @@ func (f FindingFilter) where() (string, []any) {
 		return "", args
 	}
 	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+// FindingTaskID returns the task a finding belongs to (nil when the finding has
+// no task). found is false when no finding has that id. The server's finding
+// gate uses this to decide access without loading the whole row.
+func (d *DB) FindingTaskID(id int64) (taskID *int64, found bool, err error) {
+	err = d.QueryRow(`SELECT task_id FROM findings WHERE id=$1`, id).Scan(&taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return taskID, true, nil
+}
+
+// FilterAccessibleFindingIDs narrows a caller-supplied list of finding ids to
+// those whose task the caller owns or shares a group with. owner == "" (an
+// admin) keeps every id. A finding with no task is never accessible to a
+// non-admin. groupIDs are trusted DB values, formatted inline.
+func (d *DB) FilterAccessibleFindingIDs(ids []int64, owner string, groupIDs []int64) ([]int64, error) {
+	if len(ids) == 0 || owner == "" {
+		return ids, nil
+	}
+	ph := make([]string, len(ids))
+	args := make([]any, 0, len(ids)+1)
+	for i, id := range ids {
+		ph[i] = fmt.Sprintf("$%d", i+1)
+		args = append(args, id)
+	}
+	args = append(args, owner)
+	cond := fmt.Sprintf("lower(t.owner) = lower($%d)", len(args))
+	if len(groupIDs) > 0 {
+		gs := make([]string, len(groupIDs))
+		for i, g := range groupIDs {
+			gs[i] = strconv.FormatInt(g, 10)
+		}
+		cond = fmt.Sprintf("(%s OR t.group_id IN (%s))", cond, strings.Join(gs, ","))
+	}
+	q := fmt.Sprintf(`SELECT f.id FROM findings f LEFT JOIN tasks t ON f.task_id=t.id
+		WHERE f.id IN (%s) AND %s`, strings.Join(ph, ","), cond)
+	rows, err := d.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]int64, 0, len(ids))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // ListFindingsPage returns one page of findings matching the filter, plus the
@@ -590,10 +669,26 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 			ph[i] = fmt.Sprintf("$%d", i+1)
 			args = append(args, id)
 		}
+		where := `WHERE f.id IN (` + strings.Join(ph, ",") + `)`
+		// Per-user access: even an explicit id list is narrowed to the caller's
+		// own / group findings (mirrors FindingFilter.where()), so scope=selected
+		// cannot export another owner's finding by guessing its id.
+		if f.RestrictOwner != "" {
+			args = append(args, f.RestrictOwner)
+			cond := fmt.Sprintf("lower(t.owner) = lower($%d)", len(args))
+			if len(f.RestrictGroupIDs) > 0 {
+				gids := make([]string, len(f.RestrictGroupIDs))
+				for i, g := range f.RestrictGroupIDs {
+					gids[i] = strconv.FormatInt(g, 10)
+				}
+				cond = fmt.Sprintf("(%s OR t.group_id IN (%s))", cond, strings.Join(gids, ","))
+			}
+			where += " AND " + cond
+		}
 		q = `SELECT ` + cols + `
 			FROM findings f
 			LEFT JOIN tasks t ON f.task_id = t.id
-			WHERE f.id IN (` + strings.Join(ph, ",") + `)
+			` + where + `
 			` + order
 	} else {
 		scoped, err := d.applyAssetScope(f)
@@ -659,16 +754,18 @@ type FindingTaskOption struct {
 // FindingStats returns whole-table counts (by severity, pending, and report
 // stage) and the sorted set of distinct vuln classes.
 func (d *DB) FindingStats() (*FindingStats, error) {
-	return d.FindingStatsForCompany("")
+	return d.FindingStatsForCompany(FindingFilter{})
 }
 
 // FindingStatsForCompany is FindingStats narrowed by the Company rule of
-// FindingFilter, so the stat cards count the same findings as the list. Empty
-// company = whole table. A company view leaves out archived (cold) tasks: their
-// aggregates carry no asset or company attribution.
-func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
+// FindingFilter, so the stat cards count the same findings as the list. An empty
+// filter = whole table. A company view leaves out archived (cold) tasks: their
+// aggregates carry no asset or company attribution. The caller sets Company and,
+// for a non-admin, RestrictOwner/RestrictGroupIDs, so the cards count only the
+// findings that caller may see.
+func (d *DB) FindingStatsForCompany(filter FindingFilter) (*FindingStats, error) {
 	st := &FindingStats{VulnClasses: []string{}, Tasks: []FindingTaskOption{}}
-	f, err := d.resolveCompany(FindingFilter{Company: company})
+	f, err := d.resolveCompany(filter)
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +823,11 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 	if err := trows.Err(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(company) != "" {
+	// Archived (cold) task aggregates carry no company and no owner attribution,
+	// so they belong only to the unfiltered, admin whole-table view: skip them
+	// when a company is selected, and when a non-admin is scoped to its own /
+	// group findings (RestrictOwner set) so they cannot leak into a user's cards.
+	if strings.TrimSpace(filter.Company) != "" || filter.RestrictOwner != "" {
 		return st, nil
 	}
 	archived, err := d.archivedTaskAggregates()

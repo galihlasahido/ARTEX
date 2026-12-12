@@ -35,7 +35,7 @@ func TestChatMentionParsing(t *testing.T) {
 	if _, err := parseChatMentions(msg.String()); err == nil {
 		t.Fatal("accepted more than 10 references")
 	}
-	if actual, err := composeChatMentionMessage(nil, "plain message user@example.com @finding"); err != nil || actual != "plain message user@example.com @finding" {
+	if actual, err := composeChatMentionMessage(nil, "plain message user@example.com @finding", nil); err != nil || actual != "plain message user@example.com @finding" {
 		t.Fatalf("plain chat changed: %s %v", actual, err)
 	}
 }
@@ -255,7 +255,7 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 			t.Fatalf("search %s: %+v %v", kind, items, err)
 		}
 		if kind == "ip" {
-			if _, err := composeChatMentionMessage(pg, fmt.Sprintf("@[app#%d]", id)); err == nil {
+			if _, err := composeChatMentionMessage(pg, fmt.Sprintf("@[app#%d]", id), nil); err == nil {
 				t.Fatal("accepted mismatched type")
 			}
 			if data, err := loadChatMention(pg, chatMentionRef{"asset", id, "asset"}); err != nil || data == nil {
@@ -266,7 +266,7 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 	if _, err := pg.Exec(`UPDATE findings SET report='full report content',summary='latest summary' WHERE id=$1`, fid); err != nil {
 		t.Fatal(err)
 	}
-	msg, err := composeChatMentionMessage(pg, refs.String())
+	msg, err := composeChatMentionMessage(pg, refs.String(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 			t.Errorf("context missing %s", want)
 		}
 	}
-	if _, err := composeChatMentionMessage(pg, "@[finding#9223372036854775807]"); err == nil {
+	if _, err := composeChatMentionMessage(pg, "@[finding#9223372036854775807]", nil); err == nil {
 		t.Fatal("accepted missing record")
 	}
 	for _, kind := range []string{"finding", "company", "asset", ""} {
