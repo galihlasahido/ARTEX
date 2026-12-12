@@ -23,6 +23,15 @@ func (s *Server) pgLLMContextSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	// Fleet-wide context telemetry (top tasks across every task) is admin-only; a
+	// non-admin may read only a single task it can access.
+	if scope := s.requestTaskScope(r); scope.restricted() {
+		task := strings.TrimSpace(q.Get("task"))
+		if task == "" || !scope.allowsTask(task) {
+			writeErr(w, http.StatusForbidden, "you do not have access to this telemetry")
+			return
+		}
+	}
 	summary, err := pg.LLMContextSummary(db.LLMContextQuery{
 		Days:     atoiDefault(q.Get("days"), 30),
 		TaskID:   strings.TrimSpace(q.Get("task")),
