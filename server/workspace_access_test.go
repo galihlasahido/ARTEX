@@ -69,12 +69,21 @@ func TestWorkspaceAccess(t *testing.T) {
 		t.Fatalf("A tasks listing wrong: own=%v other=%v", aTasks[aTid], aTasks[bTid])
 	}
 
-	// Read: A reads its own file and transcript; B cannot read A's file.
+	// Read: A reads its own task file. Transcripts are server-internal and
+	// denied to everyone (workspacePathDenied), so even the owner cannot read
+	// its own exploration transcript through the workspace API.
 	if code, _ := g.doAs(t, aTok, "GET", "/api/workspace/read?path=tasks/"+aTid+"/a.txt", ""); code != 200 {
 		t.Fatalf("A read own file = %d, want 200", code)
 	}
-	if code, _ := g.doAs(t, aTok, "GET", "/api/workspace/read?path="+fmt.Sprintf("transcripts/exp%d-main.jsonl", aExp), ""); code != 200 {
-		t.Fatalf("A read own transcript = %d, want 200", code)
+	if code, _ := g.doAs(t, aTok, "GET", "/api/workspace/read?path="+fmt.Sprintf("transcripts/exp%d-main.jsonl", aExp), ""); code != 400 {
+		t.Fatalf("A read own transcript = %d, want 400 (transcripts are denied for all)", code)
+	}
+	// Even an admin is denied the transcript: the deny lives in
+	// workspacePathDenied (role-independent), not in the per-user gate. If this
+	// returned 200 the user's 400 above would be a per-user-gate artifact, not
+	// the intended blanket transcript lockdown.
+	if code, _ := g.do(t, "GET", "/api/workspace/read?path="+fmt.Sprintf("transcripts/exp%d-main.jsonl", aExp), ""); code != 400 {
+		t.Fatalf("admin read transcript = %d, want 400 (transcripts are denied for all)", code)
 	}
 	if code, _ := g.doAs(t, bTok, "GET", "/api/workspace/read?path=tasks/"+aTid+"/a.txt", ""); code != 400 {
 		t.Fatalf("B read A's file = %d, want 400 (denied)", code)
@@ -105,7 +114,7 @@ func TestWorkspaceAccess(t *testing.T) {
 
 	// Chat session dirs live at sessions/conv-<id>; the owner reaches its own,
 	// another user does not (the "conv-" prefix is stripped before the gate).
-	conv, err := g.m.pg.CreateConversationOwned("mainagent", "A chat", nil, false, aName)
+	conv, err := g.m.pg.CreateConversationOwned("mainagent", "A chat", nil, false, false, aName)
 	if err != nil {
 		t.Fatalf("create conversation: %v", err)
 	}

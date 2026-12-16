@@ -86,6 +86,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		Title        string `json:"title"`
 		LLMProfileID *int64 `json:"llm_profile_id"`
 		TargetGate   bool   `json:"target_gate"` // approval gate for asset targets, opt-in
+		Turbo        *bool  `json:"turbo"`       // Turbo mode (default true when omitted)
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -127,7 +128,9 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 	if p, ok := identityFrom(r.Context()); ok {
 		owner = p.username
 	}
-	c, err := pg.CreateConversationOwned(req.AgentKey, title, req.LLMProfileID, req.TargetGate, owner)
+	// Fork policy: chat Turbo defaults OFF; a client may still opt in.
+	turbo := req.Turbo != nil && *req.Turbo
+	c, err := pg.CreateConversationOwned(req.AgentKey, title, req.LLMProfileID, req.TargetGate, turbo, owner)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -195,12 +198,13 @@ func (s *Server) pgRenameConversation(w http.ResponseWriter, r *http.Request) {
 		Title      *string `json:"title"`
 		Pinned     *bool   `json:"pinned"`
 		TargetGate *bool   `json:"target_gate"`
+		Turbo      *bool   `json:"turbo"`
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
 	}
-	if req.Title == nil && req.Pinned == nil && req.TargetGate == nil {
-		writeErr(w, 400, "Provide at least title, pinned or target_gate")
+	if req.Title == nil && req.Pinned == nil && req.TargetGate == nil && req.Turbo == nil {
+		writeErr(w, 400, "Provide at least title, pinned, target_gate or turbo")
 		return
 	}
 	if req.Title != nil {
@@ -215,7 +219,7 @@ func (s *Server) pgRenameConversation(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Title = &title
 	}
-	updated, err := pg.UpdateConversation(c.ID, db.ConversationPatch{Title: req.Title, Pinned: req.Pinned, TargetGate: req.TargetGate})
+	updated, err := pg.UpdateConversation(c.ID, db.ConversationPatch{Title: req.Title, Pinned: req.Pinned, TargetGate: req.TargetGate, Turbo: req.Turbo})
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -617,11 +621,18 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		}
 	}
 	// Approval scope of this turn's tool calls for the target gate (chat and retester).
-	// The conversation's opt-in flag is the one read when the turn started: a
-	// switch through the API applies from the next turn.
+	// The conversation's target_gate opt-in is read when the turn started; Turbo is
+	// read live from the database so toggling Turbo in the header takes effect
+	// immediately even for an in-flight turn or waiting approval.
 	gate := c.TargetGate
-	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, Enabled: func() bool { return gate },
-		WaitBound: intercept.DefaultTargetWaitBound, Interceptor: s.m.interceptor})
+	convID := c.ID
+	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{
+		ConversationID: c.ID,
+		Enabled:        func() bool { return gate },
+		Turbo:          func() bool { return pg.ConversationTurbo(convID) },
+		WaitBound:      intercept.DefaultTargetWaitBound,
+		Interceptor:    s.m.interceptor,
+	})
 	// Companies this chat creates or lists belong to the conversation's owner,
 	// not the ARTEX bootstrap (the chat ToolSet is shared and task-less, so the
 	// identity can only travel in ctx). The full access set is carried so an

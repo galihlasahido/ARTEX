@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/rand"
 	"crypto/tls"
 	"fmt"
 	"net/url"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/go-ldap/ldap/v3"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // LDAP authentication by DIRECT BIND: no service/admin account and no search
@@ -17,10 +15,10 @@ import (
 // password the user typed; a successful bind is a successful authentication.
 // This is the "simple bind as the user" scheme, which needs no bind DN.
 //
-// On a successful LDAP login the user gets a local users-table record (created
-// with an unusable random password, so only LDAP can authenticate it) at the
-// configured default role, which makes RBAC, task ownership and session
-// validation work for LDAP users exactly as for local accounts.
+// On a successful LDAP login the user gets a local users-table record with
+// source 'ldap' and no local password, so only an LDAP bind can authenticate
+// it, at the configured default role. This makes RBAC, task ownership and
+// session validation work for LDAP users exactly as for local accounts.
 
 const (
 	ldapEnabledKey     = "ldap.enabled"
@@ -96,23 +94,22 @@ func ldapHost(raw string) string {
 }
 
 // ensureLDAPUser returns the local record for an LDAP-authenticated user,
-// creating it (with an unusable local password) at the default role if absent.
-func (s *Server) ensureLDAPUser(username, defaultRole string) (db.User, error) {
-	store := s.m.pg.Users()
-	u, err := store.GetByName(username)
-	if err == nil {
+// creating it (source 'ldap', no local password) at the default role if absent.
+func (s *Server) ensureLDAPUser(username, defaultRole string) (*db.User, error) {
+	u, err := s.m.pg.GetUserByUsername(username)
+	if err != nil {
+		return nil, err
+	}
+	if u != nil {
 		return u, nil
 	}
-	if err != db.ErrUserNotFound {
-		return db.User{}, err
+	role := defaultRole
+	if role != roleAdmin {
+		role = roleUser
 	}
-	secret := make([]byte, 32)
-	if _, rerr := rand.Read(secret); rerr != nil {
-		return db.User{}, rerr
-	}
-	hash, herr := bcrypt.GenerateFromPassword(secret, bcrypt.DefaultCost)
-	if herr != nil {
-		return db.User{}, herr
-	}
-	return store.Create(username, string(hash), defaultRole)
+	return s.m.pg.CreateUser(db.NewUser{
+		Username: username,
+		Source:   db.UserSourceLDAP,
+		Role:     role,
+	})
 }

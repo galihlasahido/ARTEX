@@ -24,6 +24,7 @@ var wantPublicRoutes = []string{
 	"POST /api/auth/init",
 	"POST /api/auth/login",
 	"POST /api/auth/change-password",
+	"POST /api/auth/logout",
 	"GET /api/health",
 	"GET /api/ready",
 	"GET /api/mobile-node/connect", // host-agent WS dial-in, self-checks the node token

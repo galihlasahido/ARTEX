@@ -3,15 +3,37 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/Autumn-27/artex/traffic"
 )
 
-func parseTrafficPageQuery(q url.Values) traffic.PageQuery {
+func parseTrafficTime(q url.Values, name string) (*int64, error) {
+	if q.Get(name) == "" {
+		return nil, nil
+	}
+	ts, err := time.Parse(time.RFC3339, q.Get(name))
+	if err != nil {
+		return nil, fmt.Errorf("%s must be an RFC 3339 timestamp with a timezone", name)
+	}
+	seconds := ts.Unix()
+	return &seconds, nil
+}
+
+func parseTrafficPageQuery(q url.Values) (traffic.PageQuery, error) {
+	since, err := parseTrafficTime(q, "since")
+	if err != nil {
+		return traffic.PageQuery{}, err
+	}
+	until, err := parseTrafficTime(q, "until")
+	if err != nil {
+		return traffic.PageQuery{}, err
+	}
 	return traffic.PageQuery{
 		Host:      q.Get("host"),
 		Method:    q.Get("method"),
@@ -19,12 +41,15 @@ func parseTrafficPageQuery(q url.Values) traffic.PageQuery {
 		Body:      q.Get("body"),
 		Path:      q.Get("path"),
 		Status:    q.Get("status"),
+		TaskID:    q.Get("task_id"),
 		Rewritten: q.Get("rewritten"),
 		RespMin:   int64(atoiDefault(q.Get("resp_min"), -1)),
 		RespMax:   int64(atoiDefault(q.Get("resp_max"), -1)),
+		Since:     since,
+		Until:     until,
 		Sort:      q.Get("sort"),
 		Order:     q.Get("order"),
-	}
+	}, nil
 }
 
 // importTrafficHAR accepts a raw HAR 1.2 JSON document (capped at decodeMaxBytes,
@@ -72,11 +97,32 @@ func (s *Server) exportTrafficHAR(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "traffic store is not available")
 		return
 	}
-	pq := parseTrafficPageQuery(r.URL.Query())
-	// A 'user' may export only its own companies' hosts' traffic.
-	if allowed, restricted := s.accessibleTrafficHosts(r); restricted {
-		pq.Hosts = allowed
-		pq.MatchNone = len(allowed) == 0
+	q := r.URL.Query()
+	company := int64(atoiDefault(q.Get("company"), 0))
+	pq, err := parseTrafficPageQuery(q)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	allowedHosts, restricted := s.accessibleTrafficHosts(r)
+	switch {
+	case company > 0:
+		// A 'user' may only scope to a company it owns; otherwise match nothing.
+		if restricted && !s.canAccessCompany(r, company) {
+			pq.MatchNone = true
+		} else {
+			hosts, herr := s.companyHosts(company)
+			if herr != nil {
+				writeErr(w, http.StatusInternalServerError, herr.Error())
+				return
+			}
+			pq.Hosts = hosts
+			pq.MatchNone = len(hosts) == 0
+		}
+	case restricted:
+		// A 'user' may export only its own companies' hosts' traffic.
+		pq.Hosts = allowedHosts
+		pq.MatchNone = len(allowedHosts) == 0
 	}
 	doc, meta, err := tr.ExportHAR(pq, traffic.HARExportOptions{CreatorVersion: BuildVersion})
 	if err != nil {

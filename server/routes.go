@@ -32,10 +32,12 @@ func (s *Server) handle(mux *apiMux, pattern string, p perm.Perm, h http.Handler
 // the pattern that would serve the request:
 //   - no recorded permission: 403, so a route added with a plain HandleFunc
 //     call is denied instead of served;
-//   - perm.Authenticated: 401 without a valid session. requireAuth exempts
-//     paths by prefix (/api/auth/...), and a wildcard pattern such as
-//     "GET /api/{kind}/items" also matches /api/auth/items; this check keeps
-//     such a route behind a session.
+//   - perm.Authenticated: needs the principal requireAuth resolved. The
+//     session is not checked a second time: a second store read could fail
+//     after the first passed. requireAuth exempts paths by prefix
+//     (/api/auth/...), and a wildcard pattern such as "GET /api/{kind}/items"
+//     also matches /api/auth/items; such a request has no principal yet, so
+//     it is resolved here, with the same 401 and 503 answers.
 //
 // Requests that match no pattern (404, 405) go to the mux unchanged.
 func (s *Server) requirePerm(mux *apiMux) http.Handler {
@@ -44,16 +46,25 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 			switch p := mux.perms[pattern]; p {
 			case perm.Public:
 			case perm.Authenticated:
-				// Session + role gate. Admin is required unless the pattern is
-				// an operator route (see rbac.go: operatorPatterns).
+				// Ensure the request carries a resolved session Principal.
+				// requireAuth does this for non-exempt paths; resolve it here
+				// for routes under a requireAuth-exempt prefix.
+				if _, ok := requestPrincipal(r); !ok {
+					pr, err := s.authenticate(r)
+					if err != nil {
+						writeAuthError(w, err)
+						return
+					}
+					r = withPrincipal(r, pr)
+				}
+				// Role gate: admin is required unless the pattern is an
+				// operator route (see rbac.go: operatorPatterns).
 				id, ok := s.authorizeAuthenticated(w, r, pattern)
 				if !ok {
 					return
 				}
-				// Carry the resolved principal explicitly (the role check may
-				// have resolved it via the session fallback, not the context),
-				// then gate per-task routes where identity is now guaranteed.
-				r = r.WithContext(withIdentity(r.Context(), id))
+				// Per-task / finding / archive isolation gates, now that
+				// identity is guaranteed.
 				if !s.taskAccessOK(w, r, id, pattern) {
 					return
 				}

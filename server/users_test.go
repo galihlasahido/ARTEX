@@ -10,9 +10,10 @@ import (
 )
 
 // Multi-user auth over the real handler chain: the role gate (rbac.go),
-// per-user session invalidation via pwd_version, the user-management CRUD, and
-// local-account login. g.token (signJWT) is the bootstrap ARTEX admin; table
-// accounts are minted with signJWTUser at the version Create assigns (1).
+// per-user session invalidation (session rows + the session cache), the
+// user-management CRUD, and local-account login. g.token (signJWT) is the
+// bootstrap ARTEX admin (a legacy token); a table account's token is a real
+// session minted by userToken.
 
 // doAs sends a request with an explicit bearer token (empty = none).
 func (g *gateServer) doAs(t *testing.T, token, method, path, body string) (int, map[string]any) {
@@ -28,9 +29,28 @@ func (g *gateServer) doAs(t *testing.T, token, method, path, body string) (int, 
 	return rec.Code, out
 }
 
+// userToken mints a real session token for an existing account: it creates a
+// user_sessions row and signs a session JWT bound to it, as a login would. The
+// role and version arguments are kept for call-site compatibility but are no
+// longer part of the token (role is resolved server-side from the user row, the
+// version is the server's global password version).
 func userToken(t *testing.T, g *gateServer, username, role string, version int64) string {
 	t.Helper()
-	tok, err := signJWTUser(g.s.jwtKey, username, role, version)
+	_ = role
+	_ = version
+	u, err := g.m.pg.GetUserByUsername(username)
+	if err != nil || u == nil {
+		t.Fatalf("userToken: user %q not found: %v", username, err)
+	}
+	jti, err := newSessionID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().Add(jwtTTL)
+	if _, err := g.m.pg.CreateSession(jti, u.ID, exp, "test", "127.0.0.1"); err != nil {
+		t.Fatalf("userToken: create session: %v", err)
+	}
+	tok, err := signSessionJWT(g.s.jwtKey, g.s.pwdVersion.Load(), jti, u.Username, exp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +74,8 @@ func createTestUser(t *testing.T, g *gateServer, role string) (id int64, usernam
 		t.Fatalf("create %s returned no id: %v", username, body)
 	}
 	t.Cleanup(func() {
-		_ = g.m.pg.Users().Delete(id)
-		g.s.reloadUsers()
+		_, _ = g.m.pg.DeleteUser(id)
+		g.s.sessCache.revokedAll()
 	})
 	return id, username
 }
@@ -219,7 +239,17 @@ func TestLoginUserLocalAccount(t *testing.T) {
 	if code, _ := g.do(t, "PATCH", fmt.Sprintf("/api/users/%d", id), `{"active":false}`); code != 200 {
 		t.Fatalf("deactivate = %d, want 200", code)
 	}
-	if code, _ := login("Correct-horse-1"); code != 401 {
-		t.Fatalf("login while deactivated = %d, want 401", code)
+	// A disabled account with the right password is refused with 403: the
+	// session cannot be created for a disabled user (issueSession →
+	// ErrUserDisabled). Reaching 403 already required the correct password, so
+	// this does not help enumeration.
+	if code, _ := login("Correct-horse-1"); code != 403 {
+		t.Fatalf("login while deactivated = %d, want 403", code)
+	}
+	// A wrong password on the disabled account still answers 401, identical to
+	// any other bad login: the disabled check runs inside issueSession, after
+	// the bcrypt compare, so disabled accounts are not enumerable.
+	if code, _ := login("Wrong-horse-9"); code != 401 {
+		t.Fatalf("wrong password while deactivated = %d, want 401 (not enumerable)", code)
 	}
 }

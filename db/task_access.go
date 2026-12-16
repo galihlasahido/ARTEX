@@ -39,7 +39,7 @@ func (d *DB) CreateTaskGroup(name string) (*TaskGroup, error) {
 	var g TaskGroup
 	err := d.QueryRow(`INSERT INTO task_groups(name) VALUES ($1) RETURNING id, name, created_at`, name).
 		Scan(&g.ID, &g.Name, &g.CreatedAt)
-	if isUniqueViolation(err) {
+	if userUniqueViolation(err, "task_groups_name_key") {
 		return nil, ErrTaskGroupExists
 	}
 	return &g, err

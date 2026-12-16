@@ -252,9 +252,6 @@ var operatorPatterns = map[string]bool{
 func (s *Server) authorizeAuthenticated(w http.ResponseWriter, r *http.Request, pattern string) (principal, bool) {
 	id, ok := identityFrom(r.Context())
 	if !ok {
-		id, ok = s.session(extractToken(r))
-	}
-	if !ok {
 		writeErr(w, 401, "Unauthorized")
 		return principal{}, false
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,9 +13,12 @@ import (
 )
 
 // User-account management (admin). The bootstrap "ARTEX" super-admin lives in
-// settings (auth.go) and is not a row here; every account below is a users-table
-// row with role 'admin' or 'user'. The identity plumbing (principal, roles, the
-// session cache) is in principal.go; the role gate is in rbac.go.
+// settings (auth.go) and seeds a break-glass users row (migration 0029); every
+// account below is a users-table row with role 'admin' or 'user'. The identity
+// plumbing (Principal, roles, the session cache) is in principal.go / auth.go;
+// the role gate is in rbac.go. A mutation that revokes access (role change,
+// disable, delete, password reset) drops the in-process session cache with
+// sessCache.revokedAll so it takes effect at once.
 
 // validateComplexPassword extends validatePassword (length bounds) with a
 // complexity rule for user accounts, applied when a password is set on create,
@@ -65,7 +69,7 @@ func validateUsername(u string) string {
 }
 
 // userDTO is the client-facing shape of an account; the password hash is never
-// included.
+// included. Active is derived from the row's disabled_at.
 type userDTO struct {
 	ID        int64  `json:"id"`
 	Username  string `json:"username"`
@@ -74,28 +78,18 @@ type userDTO struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
-func toUserDTO(u db.User) userDTO {
-	return userDTO{ID: u.ID, Username: u.Username, Role: u.Role, Active: u.Active, CreatedAt: u.CreatedAt.Unix()}
-}
-
-// GET /api/me — the current session's own principal (any authenticated caller).
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	id, ok := identityFrom(r.Context())
-	if !ok {
-		writeErr(w, 401, "Unauthorized")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"username": id.username, "role": id.role})
+func toUserDTO(u *db.User) userDTO {
+	return userDTO{ID: u.ID, Username: u.Username, Role: u.Role, Active: u.DisabledAt == nil, CreatedAt: u.CreatedAt.Unix()}
 }
 
 // GET /api/users — list additional accounts (admin). The bootstrap ARTEX admin
-// is not a row here; it is shown by the frontend as a fixed entry.
+// is seeded as a break-glass row and is listed like any other.
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
 	}
-	list, err := pg.Users().List()
+	list, err := pg.ListUsers()
 	if err != nil {
 		writeErr(w, 500, "list users: "+err.Error())
 		return
@@ -107,7 +101,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// POST /api/users — create an account (admin).
+// POST /api/users — create a local account (admin).
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -143,21 +137,21 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "Password encryption failed")
 		return
 	}
-	u, err := pg.Users().Create(strings.TrimSpace(req.Username), string(hash), role)
-	if err == db.ErrUserExists {
-		writeErr(w, 409, "That username already exists")
-		return
-	}
+	u, err := pg.CreateUser(db.NewUser{
+		Username:     strings.TrimSpace(req.Username),
+		PasswordHash: string(hash),
+		Source:       db.UserSourceLocal,
+		Role:         role,
+	})
 	if err != nil {
-		writeErr(w, 500, "create user: "+err.Error())
+		s.userMutationError(w, err)
 		return
 	}
-	s.reloadUsers()
 	writeJSON(w, 201, toUserDTO(u))
 }
 
-// PATCH /api/users/{id} — change role, activate/deactivate, or reset the
-// password of an account (admin). Any combination of the three fields.
+// PATCH /api/users/{id} — change role, enable/disable, or reset the password of
+// an account (admin). Any combination of the three fields.
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -181,17 +175,23 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Nothing to update")
 		return
 	}
-	us := pg.Users()
+	changed := false
 	if req.Role != nil {
 		role := strings.TrimSpace(*req.Role)
 		if role != roleAdmin && role != roleUser {
 			writeErr(w, 400, "Role must be 'admin' or 'user'")
 			return
 		}
-		if err := us.SetRole(id, role); err != nil {
+		ok, err := pg.SetUserRole(id, role)
+		if err != nil {
 			s.userMutationError(w, err)
 			return
 		}
+		if !ok {
+			writeErr(w, 404, "User not found")
+			return
+		}
+		changed = true
 	}
 	if req.Password != nil {
 		if msg := validateComplexPassword(*req.Password); msg != "" {
@@ -203,29 +203,58 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, "Password encryption failed")
 			return
 		}
-		if _, err := us.SetPassword(id, string(hash)); err != nil {
+		ok, err := pg.SetUserPassword(id, string(hash))
+		if err != nil {
 			s.userMutationError(w, err)
 			return
 		}
+		if !ok {
+			writeErr(w, 404, "User not found")
+			return
+		}
+		// A password change signs the account out everywhere.
+		if _, err := pg.RevokeUserSessions(id); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
 	}
 	if req.Active != nil {
-		if err := us.SetActive(id, *req.Active); err != nil {
+		var ok bool
+		var err error
+		if *req.Active {
+			ok, err = pg.EnableUser(id)
+		} else {
+			ok, err = pg.DisableUser(id)
+		}
+		if err != nil {
 			s.userMutationError(w, err)
 			return
 		}
+		if !ok {
+			writeErr(w, 404, "User not found")
+			return
+		}
+		changed = true
 	}
-	s.reloadUsers()
-	u, err := us.GetByID(id)
+	if changed {
+		s.sessCache.revokedAll()
+	}
+	u, err := pg.GetUserByID(id)
 	if err != nil {
 		writeErr(w, 500, "reload user: "+err.Error())
+		return
+	}
+	if u == nil {
+		writeErr(w, 404, "User not found")
 		return
 	}
 	writeJSON(w, 200, toUserDTO(u))
 }
 
 // DELETE /api/users/{id} — remove an account (admin). The bootstrap ARTEX admin
-// has no row here and so cannot be removed, and there is always at least one
-// admin (ARTEX), so no last-admin guard is needed.
+// is a break-glass row and is refused by the store (ErrLastBreakGlass is not
+// reached because break-glass rows are protected at the DB layer).
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -236,18 +265,26 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid user id")
 		return
 	}
-	if err := pg.Users().Delete(id); err != nil {
+	ok, err := pg.DeleteUser(id)
+	if err != nil {
 		s.userMutationError(w, err)
 		return
 	}
-	s.reloadUsers()
+	if !ok {
+		writeErr(w, 404, "User not found")
+		return
+	}
+	s.sessCache.revokedAll()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) userMutationError(w http.ResponseWriter, err error) {
-	if err == db.ErrUserNotFound {
-		writeErr(w, 404, "User not found")
-		return
+	switch {
+	case errors.Is(err, db.ErrUsernameTaken):
+		writeErr(w, 409, "That username already exists")
+	case errors.Is(err, db.ErrUserInvalid):
+		writeErr(w, 400, err.Error())
+	default:
+		writeErr(w, 500, err.Error())
 	}
-	writeErr(w, 500, err.Error())
 }

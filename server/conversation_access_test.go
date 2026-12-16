@@ -15,7 +15,7 @@ func TestConversationAccess(t *testing.T) {
 	aTok := userToken(t, g, aName, roleUser, 1)
 	bTok := userToken(t, g, bName, roleUser, 1)
 
-	conv, err := g.m.pg.CreateConversationOwned("mainagent", "A chat", nil, false, aName)
+	conv, err := g.m.pg.CreateConversationOwned("mainagent", "A chat", nil, false, false, aName)
 	if err != nil {
 		t.Fatalf("create conversation: %v", err)
 	}

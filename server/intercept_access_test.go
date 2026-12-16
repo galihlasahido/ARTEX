@@ -57,7 +57,7 @@ func TestApprovalAccess(t *testing.T) {
 		t.Fatalf("create task pending: %v", err)
 	}
 	// A chat approval belongs to a conversation A owns; it is private to A.
-	conv, err := g.m.pg.CreateConversationOwned("mainagent", "chat", nil, false, aName)
+	conv, err := g.m.pg.CreateConversationOwned("mainagent", "chat", nil, false, false, aName)
 	if err != nil {
 		t.Fatalf("create conversation: %v", err)
 	}

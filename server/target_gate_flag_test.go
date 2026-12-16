@@ -46,6 +46,13 @@ func newGateServerWithProxy(t *testing.T, proxyAddr string) *gateServer {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	// Namespace the password-version key per server so one test's password
+	// change (which upstream's model applies to a shared, global version and
+	// uses to sign out every user) does not invalidate another test's g.token,
+	// a legacy ARTEX token signed at version 0. Reload so the fresh namespace
+	// (no password → version 0) takes effect before g.token is signed.
+	s.authVersionKey = fmt.Sprintf("test.password_version.%d", time.Now().UnixNano())
+	s.loadPasswordVersion()
 	token, err := signJWT(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
@@ -637,23 +644,6 @@ func TestInterceptDecideRecordsApproverOverHTTP(t *testing.T) {
 	}
 	if code, _ := g.do(t, "GET", "/api/intercept/history?decision_source=nonsense&page=1", ""); code != 400 {
 		t.Fatalf("unknown decision_source: %d, want 400", code)
-	}
-}
-
-func TestJWTSubject(t *testing.T) {
-	key := []byte("0123456789abcdef0123456789abcdef")
-	token, err := signJWT(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := jwtSubject(token, key); got != "ARTEX" {
-		t.Fatalf("subject = %q, want ARTEX", got)
-	}
-	if got := jwtSubject(token, []byte("another key, another key, another")); got != "" {
-		t.Fatalf("subject of a token signed with another key = %q, want none", got)
-	}
-	if got := jwtSubject("", key); got != "" {
-		t.Fatalf("subject of no token = %q", got)
 	}
 }
 

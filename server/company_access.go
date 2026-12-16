@@ -110,8 +110,10 @@ func (s *Server) chatCompanyAccessForOwner(owner string) db.CompanyAccess {
 	if s.m != nil && s.m.PG() != nil {
 		gids, _ = s.m.PG().GroupsForUser(owner)
 	}
-	if rec, ok := s.lookupUser(owner); ok && rec.role == roleAdmin {
-		return db.CompanyAccess{Admin: true, Owner: owner, GroupIDs: gids}
+	if s.m != nil && s.m.PG() != nil {
+		if u, err := s.m.PG().GetUserByUsername(owner); err == nil && u != nil && u.Role == roleAdmin {
+			return db.CompanyAccess{Admin: true, Owner: owner, GroupIDs: gids}
+		}
 	}
 	return db.CompanyAccess{Owner: owner, GroupIDs: gids}
 }
