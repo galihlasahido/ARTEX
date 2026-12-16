@@ -125,18 +125,24 @@ var driftSelfGated = map[string]bool{
 	"POST /api/workspace/write":                             true,
 }
 
-// sharedOrGlobal: routes that expose no per-user tenant data, plus open items
-// still under review. Genuinely shared: agents, llm/*, mcp/*, settings, tools,
-// skills, visibility, browser/*, gc, me. Flagged for owner review (shared-config
-// writes or aggregates reachable by a 'user', not yet isolated): task-categories
-// / task-templates / task-groups CRUD (a user can edit a taxonomy another user
-// relies on), notify/* , chat-bridges, intercept rules/judge/tool-config,
-// target-gate exemptions, asset-intercept rules, and the sync/scopesentry
-// integration. These are pinned here so a NEW route cannot land in this bucket
-// unnoticed; moving one to selfGated requires reading its handler.
+// sharedOrGlobal: routes that expose no per-user tenant data. Genuinely shared
+// config reads: agents, llm/*, mcp/*, settings, tools, skills, visibility,
+// browser/*, gc, me, intercept rules/judge/tool-config, asset-intercept rules,
+// target-gate exemptions/history/posture, notify channels/meta, chat-bridges,
+// and the sync/scopesentry status/projects/tasks reads (the latter list the
+// EXTERNAL ScopeSentry platform's data, not ARTEX tasks). All WRITE routes for
+// these (intercept/asset-intercept/notify/chat-bridge/target-gate/mcp) are
+// absent from operatorPatterns and so admin-only, fail-closed.
+//
+// The open items the audit found were moved OUT of operatorPatterns (now
+// admin-only): notify/deliveries (leaked finding titles cross-user),
+// intercept/judge/usage (fleet-wide aggregate), sync/scopesentry datasource+sync
+// (global-integration config write), and task-categories/task-templates
+// create+patch+delete (a user could rewrite a shared taxonomy and NULL other
+// users' tasks). See adminOnlyIsolationRoutes below. task-groups is self-gated
+// per membership. These are pinned here so a NEW route cannot land in this
+// bucket unnoticed; moving one to selfGated requires reading its handler.
 var driftSharedOrGlobal = map[string]bool{
-	"DELETE /api/task-categories/{id}":        true,
-	"DELETE /api/task-templates/{id}":         true,
 	"GET /api/agents":                         true,
 	"GET /api/agents/{key}":                   true,
 	"GET /api/agents/{key}/prompts":           true,
@@ -148,7 +154,6 @@ var driftSharedOrGlobal = map[string]bool{
 	"GET /api/browser/stream":                 true,
 	"GET /api/chat-bridges":                   true,
 	"GET /api/intercept/judge":                true,
-	"GET /api/intercept/judge/usage":          true,
 	"GET /api/intercept/rules":                true,
 	"GET /api/intercept/tool-config":          true,
 	"GET /api/llm":                            true,
@@ -159,7 +164,6 @@ var driftSharedOrGlobal = map[string]bool{
 	"GET /api/mcp/{id}/tools":                 true,
 	"GET /api/me":                             true,
 	"GET /api/notify/channels":                true,
-	"GET /api/notify/deliveries":              true,
 	"GET /api/notify/meta":                    true,
 	"GET /api/settings":                       true,
 	"GET /api/settings/noise":                 true,
@@ -181,16 +185,10 @@ var driftSharedOrGlobal = map[string]bool{
 	"GET /api/tools":                          true,
 	"GET /api/visibility/{kind}/{id}":         true,
 	"GET /api/visibility/skill/{name}":        true,
-	"PATCH /api/task-categories/{id}":         true,
-	"PATCH /api/task-templates/{id}":          true,
 	"POST /api/browser/control":               true,
 	"POST /api/browser/input":                 true,
 	"POST /api/browser/start":                 true,
 	"POST /api/gc":                            true,
-	"POST /api/sync/scopesentry/datasource":   true,
-	"POST /api/sync/scopesentry/sync":         true,
-	"POST /api/task-categories":               true,
-	"POST /api/task-templates":                true,
 }
 
 func driftClassify(pattern string) string {
@@ -241,6 +239,36 @@ func TestRouteIsolationBucketsNoStaleOrOverlap(t *testing.T) {
 	for pattern := range driftSelfGated {
 		if driftSharedOrGlobal[pattern] {
 			t.Errorf("route %q is in both driftSelfGated and driftSharedOrGlobal; it must be in exactly one", pattern)
+		}
+	}
+}
+
+// adminOnlyIsolationRoutes are routes the isolation audit moved OUT of
+// operatorPatterns because they exposed cross-user data or let a non-admin
+// mutate global shared state. They must stay admin-only (absent from
+// operatorPatterns) and keep existing as registered authenticated routes, so a
+// future upstream merge cannot silently re-open them to the 'user' role.
+var adminOnlyIsolationRoutes = []string{
+	"GET /api/notify/deliveries",
+	"GET /api/intercept/judge/usage",
+	"POST /api/sync/scopesentry/datasource",
+	"POST /api/sync/scopesentry/sync",
+	"POST /api/task-categories",
+	"PATCH /api/task-categories/{id}",
+	"DELETE /api/task-categories/{id}",
+	"POST /api/task-templates",
+	"PATCH /api/task-templates/{id}",
+	"DELETE /api/task-templates/{id}",
+}
+
+func TestAdminOnlyIsolationRoutesStayGated(t *testing.T) {
+	perms := testServer().apiRoutes().perms
+	for _, pattern := range adminOnlyIsolationRoutes {
+		if operatorPatterns[pattern] {
+			t.Errorf("%q is back in operatorPatterns; the isolation audit made it admin-only (re-opening it lets a non-admin mutate shared config or read cross-user data)", pattern)
+		}
+		if _, ok := perms[pattern]; !ok {
+			t.Errorf("%q is no longer a registered route; update adminOnlyIsolationRoutes", pattern)
 		}
 	}
 }
