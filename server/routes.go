@@ -60,6 +60,9 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 				if !s.findingAccessOK(w, r, id, pattern) {
 					return
 				}
+				if !s.archiveAccessOK(w, r, id, pattern) {
+					return
+				}
 			default:
 				writeErr(w, 403, "Forbidden")
 				return

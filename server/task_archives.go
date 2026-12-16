@@ -537,7 +537,8 @@ func validateArchivePath(dataDir, candidate string) error {
 func (s *Server) listTaskArchives(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	result, err := s.m.pg.ListTaskArchives(r.URL.Query().Get("q"), r.URL.Query().Get("state"), page, size)
+	owner, groups := s.archiveRestrict(r) // a 'user' sees only its own tasks' archives
+	result, err := s.m.pg.ListTaskArchives(r.URL.Query().Get("q"), r.URL.Query().Get("state"), page, size, owner, groups)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -667,6 +668,18 @@ func (s *Server) queueTaskArchiveActionBatch(w http.ResponseWriter, r *http.Requ
 	ids = s.orderColdTaskArchiveBatch(ids, action == "restore")
 	items := make([]archiveBatchItem, 0, len(ids))
 	for _, id := range ids {
+		// A 'user' may act only on its own tasks' archives (keyed by archive id,
+		// so taskAccessOK does not cover this collection route). Fail closed: an
+		// access-check error skips the mutation rather than proceeding.
+		taskID, found, aerr := s.m.pg.ArchiveTaskID(id)
+		if aerr != nil {
+			items = append(items, archiveBatchItem{ID: strconv.FormatInt(id, 10), Archive: id, Error: "access check failed"})
+			continue
+		}
+		if found && !s.canAccessTaskID(r, taskID) {
+			items = append(items, archiveBatchItem{ID: strconv.FormatInt(id, 10), Archive: id, Error: "no access"})
+			continue
+		}
 		var archive *pgdb.TaskArchive
 		if action == "restore" {
 			archive, err = s.m.pg.QueueTaskArchiveRestore(id)

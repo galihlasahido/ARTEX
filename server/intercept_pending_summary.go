@@ -7,7 +7,12 @@ func (s *Server) interceptTaskPendingSummary(w http.ResponseWriter, r *http.Requ
 	if pg == nil {
 		return
 	}
-	summary, err := pg.TaskInterceptPendingSummary(r.Context(), r.PathValue("taskID"))
+	taskID := r.PathValue("taskID")
+	if !s.requestTaskScope(r).allowsTask(taskID) {
+		writeErr(w, http.StatusForbidden, "you do not have access to this task")
+		return
+	}
+	summary, err := pg.TaskInterceptPendingSummary(r.Context(), taskID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

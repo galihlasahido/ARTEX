@@ -104,7 +104,7 @@ func (s *Server) pgTokenByModel(w http.ResponseWriter, r *http.Request) {
 // per-agent bindings, pool rotation, and interrupted runs.
 func (s *Server) pgUsageStats(w http.ResponseWriter, r *http.Request) {
 	pg := s.m.PG()
-	if pg == nil {
+	if pg == nil || s.restrictedCaller(r) { // fleet-wide aggregate: admin only
 		writeJSON(w, 200, map[string]any{"by_profile": []db.ProfileUsage{}, "daily": []db.ProfileDayUsage{}})
 		return
 	}

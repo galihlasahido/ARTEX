@@ -207,7 +207,11 @@ func (d *DB) GetTaskArchiveByTask(taskID int64) (*TaskArchive, error) {
 	return item, err
 }
 
-func (d *DB) ListTaskArchives(search, state string, page, size int) (TaskArchivePage, error) {
+// ListTaskArchives lists archived tasks. restrictOwner scopes the result to one
+// user's reach (the archive's task is owned by that user or belongs to one of
+// restrictGroupIDs); it is empty for an admin (no restriction). Group ids come
+// from the DB (trusted), so they go into the SQL as formatted integers.
+func (d *DB) ListTaskArchives(search, state string, page, size int, restrictOwner string, restrictGroupIDs []int64) (TaskArchivePage, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -218,13 +222,29 @@ func (d *DB) ListTaskArchives(search, state string, page, size int) (TaskArchive
 	state = strings.TrimSpace(state)
 	where := `WHERE ($1='' OR task_id::text ILIKE '%'||$1||'%' OR task_name ILIKE '%'||$1||'%' OR task_description ILIKE '%'||$1||'%')
 AND ($2='' OR state=$2)`
+	args := []any{search, state}
+	if restrictOwner != "" {
+		args = append(args, restrictOwner)
+		cond := fmt.Sprintf(`EXISTS (SELECT 1 FROM tasks t WHERE t.id = task_archives.task_id AND (lower(t.owner) = lower($%d)`, len(args))
+		if len(restrictGroupIDs) > 0 {
+			ids := make([]string, len(restrictGroupIDs))
+			for i, g := range restrictGroupIDs {
+				ids[i] = strconv.FormatInt(g, 10)
+			}
+			cond += fmt.Sprintf(" OR t.group_id IN (%s)", strings.Join(ids, ","))
+		}
+		cond += "))"
+		where += "\nAND " + cond
+	}
 	var out TaskArchivePage
 	out.Page, out.Size = page, size
-	if err := d.QueryRow(`SELECT count(*) FROM task_archives `+where, search, state).Scan(&out.Total); err != nil {
+	if err := d.QueryRow(`SELECT count(*) FROM task_archives `+where, args...).Scan(&out.Total); err != nil {
 		return out, err
 	}
+	limOff := fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	rowArgs := append(append([]any{}, args...), size, (page-1)*size)
 	rows, err := d.Query(`SELECT `+taskArchiveCols+` FROM task_archives `+where+`
-ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $3 OFFSET $4`, search, state, size, (page-1)*size)
+ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC`+limOff, rowArgs...)
 	if err != nil {
 		return out, err
 	}
@@ -237,6 +257,19 @@ ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $3 OFFSET $4`, 
 		out.Items = append(out.Items, *item)
 	}
 	return out, rows.Err()
+}
+
+// ArchiveTaskID returns the task an archive belongs to, for the per-user access
+// gate on /api/task-archives/{id} routes (which key on archive id, not task id).
+func (d *DB) ArchiveTaskID(id int64) (taskID int64, found bool, err error) {
+	err = d.QueryRow(`SELECT task_id FROM task_archives WHERE id=$1`, id).Scan(&taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return taskID, true, nil
 }
 
 // QueueTaskArchive validates lifecycle and direct inheritance while holding the

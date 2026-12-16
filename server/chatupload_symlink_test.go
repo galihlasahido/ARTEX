@@ -49,7 +49,7 @@ func TestChatUploadRejectsSymlinkedUploadsDir(t *testing.T) {
 	s := &Server{m: &Manager{dir: workDir}}
 
 	body, ctype := buildUploadMultipart(t, "file", "pwn.txt", "SHOULD_NOT_ESCAPE")
-	req := httptest.NewRequest(http.MethodPost, "/api/chat/upload?scope=session&id="+sessionID, body)
+	req := withAdmin(httptest.NewRequest(http.MethodPost, "/api/chat/upload?scope=session&id="+sessionID, body))
 	req.Header.Set("Content-Type", ctype)
 	rec := httptest.NewRecorder()
 	s.chatUpload(rec, req)
@@ -68,7 +68,7 @@ func TestChatUploadRejectsSymlinkedUploadsDir(t *testing.T) {
 	// Normal upload to a clean session directory succeeds with HTTP 200 and writes inside uploads/.
 	normalID := "normaltest"
 	body2, ctype2 := buildUploadMultipart(t, "file", "report.txt", "SAFE_UPLOAD_BODY")
-	req2 := httptest.NewRequest(http.MethodPost, "/api/chat/upload?scope=session&id="+normalID, body2)
+	req2 := withAdmin(httptest.NewRequest(http.MethodPost, "/api/chat/upload?scope=session&id="+normalID, body2))
 	req2.Header.Set("Content-Type", ctype2)
 	rec2 := httptest.NewRecorder()
 	s.chatUpload(rec2, req2)

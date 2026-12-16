@@ -125,6 +125,131 @@ func (s *Server) deniesTask(r *http.Request, t *Task) bool {
 	return ok && !s.canAccessTask(p, t)
 }
 
+// scopedTask resolves the ?task= param (or the active task when absent) and
+// enforces per-user access: a task the caller cannot reach resolves to nil, so
+// the handler's existing "no task" branch runs (an empty page or a 404) instead
+// of exposing another tenant's exploration data. The /api/exploration/*?task=
+// and report/chat routes are not /api/tasks/{id} paths, so taskAccessOK does not
+// cover them; this is their gate. Admin and the ARTEX bootstrap are never denied.
+func (s *Server) scopedTask(r *http.Request) *Task {
+	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	if t != nil && s.deniesTask(r, t) {
+		return nil
+	}
+	return t
+}
+
+// canAccessTaskID reports task access for a numeric task id (live or archived).
+// It delegates to the finding-task resolver, which already handles the
+// archived-task owner/group fallback (the tasks row survives archiving).
+func (s *Server) canAccessTaskID(r *http.Request, taskID int64) bool {
+	return s.canAccessFindingTask(r, &taskID)
+}
+
+// canAccessChatSession reports whether the caller may reach a chat session dir
+// (sessions/<id>). Admin reaches any; a 'user' reaches only its own
+// conversation's session (id is "conv-<id>"), never a non-conversation run.
+func (s *Server) canAccessChatSession(r *http.Request, sessionID string) bool {
+	if p, ok := identityFrom(r.Context()); ok && p.admin() {
+		return true
+	}
+	raw, isConv := strings.CutPrefix(sessionID, "conv-")
+	if !isConv {
+		return false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return false
+	}
+	return s.canAccessConversation(r, n)
+}
+
+// restrictedCaller reports whether the request is from an authenticated non-admin
+// ('user' role) — the callers who must not see fleet-wide aggregates.
+func (s *Server) restrictedCaller(r *http.Request) bool {
+	p, ok := identityFrom(r.Context())
+	return ok && !p.admin()
+}
+
+// canAccessSideRequest reports whether the caller may read/cancel a side-question
+// request, gating on its owning conversation or task. found is false when no such
+// request exists (so the handler can answer its own 404 without leaking access).
+func (s *Server) canAccessSideRequest(r *http.Request, requestID string) (allowed, found bool) {
+	convID, taskID, found, err := s.m.pg.SideRequestParent(r.Context(), requestID)
+	if err != nil || !found {
+		return false, found
+	}
+	switch {
+	case convID != nil:
+		return s.canAccessConversation(r, *convID), true
+	case taskID != nil:
+		return s.canAccessTaskID(r, *taskID), true
+	default:
+		// Parentless row should be impossible (schema CHECK); admin only.
+		p, ok := identityFrom(r.Context())
+		return ok && p.admin(), true
+	}
+}
+
+// archiveRestrict returns the owner and group ids to scope a task-archive list
+// for the caller: empty owner for an admin (no restriction), else the caller's
+// username and its group ids.
+func (s *Server) archiveRestrict(r *http.Request) (owner string, groups []int64) {
+	p, ok := identityFrom(r.Context())
+	if !ok || p.admin() {
+		return "", nil
+	}
+	if s.m != nil && s.m.PG() != nil {
+		groups, _ = s.m.PG().GroupsForUser(p.username)
+	}
+	return p.username, groups
+}
+
+// archiveIDFromPath parses the id segment of a /api/task-archives/{id}... path
+// with the same parser the handlers use (pathInt = strconv.ParseInt).
+func archiveIDFromPath(path string) (int64, bool) {
+	const pfx = "/api/task-archives/"
+	if !strings.HasPrefix(path, pfx) {
+		return 0, false
+	}
+	seg := path[len(pfx):]
+	if i := strings.IndexByte(seg, '/'); i >= 0 {
+		seg = seg[:i]
+	}
+	n, err := strconv.ParseInt(seg, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// archiveAccessOK gates the /api/task-archives/{id}... routes (get, restore,
+// delete), which key on archive id and so are not covered by taskAccessOK. The
+// archive's task owner/group decides access; admin passes.
+func (s *Server) archiveAccessOK(w http.ResponseWriter, r *http.Request, p principal, pattern string) bool {
+	if p.admin() || !strings.Contains(pattern, "/api/task-archives/{id}") {
+		return true
+	}
+	nid, ok := archiveIDFromPath(r.URL.Path)
+	if !ok {
+		writeErr(w, 400, "invalid archive id")
+		return false
+	}
+	taskID, found, err := s.m.PG().ArchiveTaskID(nid)
+	if err != nil {
+		writeErr(w, 500, "archive access check failed")
+		return false
+	}
+	if !found {
+		return true // no archive row: let the handler answer its own 404
+	}
+	if s.canAccessTaskID(r, taskID) {
+		return true
+	}
+	writeErr(w, 403, "you do not have access to this archive")
+	return false
+}
+
 // accessibleTasks filters a task list to those the principal may access.
 func (s *Server) accessibleTasks(p principal, tasks []*Task) []*Task {
 	if p.admin() {

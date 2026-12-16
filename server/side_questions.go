@@ -511,7 +511,12 @@ func (s *Server) runSide(ctx context.Context, cancel context.CancelFunc, e sideq
 }
 
 func (s *Server) cancelSideRequest(w http.ResponseWriter, r *http.Request) {
-	e, err := s.m.pg.SideRequest(r.Context(), r.PathValue("requestID"))
+	reqID := r.PathValue("requestID")
+	if allowed, found := s.canAccessSideRequest(r, reqID); found && !allowed {
+		writeErr(w, 404, "side question not found") // 404 (not 403) to avoid leaking existence
+		return
+	}
+	e, err := s.m.pg.SideRequest(r.Context(), reqID)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -540,6 +545,10 @@ func (s *Server) sideEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("requestID")
+	if allowed, found := s.canAccessSideRequest(r, id); found && !allowed {
+		writeErr(w, 404, "side question not found") // 404 (not 403) to avoid leaking existence
+		return
+	}
 	first, err := s.m.pg.SideRequest(r.Context(), id)
 	if err != nil {
 		writeErr(w, 500, err.Error())

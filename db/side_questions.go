@@ -112,6 +112,25 @@ func (d *DB) SideRequest(ctx context.Context, id string) (*sidequestion.Exchange
 	return &e, err
 }
 
+// SideRequestParent resolves the owning conversation or task of a side-question
+// request (the parent lives on side_question_sessions, joined by session_key).
+// Exactly one of convID / taskID is non-nil for a valid row (schema CHECK).
+// found is false when no such request exists.
+func (d *DB) SideRequestParent(ctx context.Context, id string) (convID *int64, taskID *int64, found bool, err error) {
+	err = d.QueryRowContext(ctx, `
+		SELECT s.conversation_id, s.task_id
+		FROM side_question_requests r
+		JOIN side_question_sessions s ON s.session_key = r.session_key
+		WHERE r.id = $1`, id).Scan(&convID, &taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, false, nil
+	}
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return convID, taskID, true, nil
+}
+
 func (d *DB) CurrentSideRequest(ctx context.Context, key string) (*sidequestion.Exchange, error) {
 	e, err := scanSide(d.QueryRowContext(ctx, `SELECT `+sideCols+` FROM side_question_requests WHERE session_key=$1 AND status='running'`, key))
 	if errors.Is(err, sql.ErrNoRows) {

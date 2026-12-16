@@ -2552,7 +2552,7 @@ func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeJSON(w, 200, []any{})
 		return
@@ -3146,7 +3146,7 @@ func (s *Server) deleteFinding(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) intents(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		// Back-compat: bare list shape when the task can't be resolved.
 		writeJSON(w, 200, []any{})
@@ -3271,7 +3271,7 @@ func taskIntentHistoryPage(store *db.ExplorationStore, before int64, limit int, 
 
 // explorationGraph returns the whole exploration chain (task graph) as nodes+edges.
 func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeJSON(w, 200, map[string]any{"nodes": []any{}, "edges": []any{}})
 		return
@@ -3320,7 +3320,7 @@ func (s *Server) explorationNodes(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page := atoiDefault(q.Get("page"), 1)
 	size := atoiDefault(q.Get("size"), 20)
-	t := s.m.ResolveTask(q.Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeJSON(w, 200, map[string]any{
 			"items": []any{}, "total": 0, "page": page, "size": size,
@@ -3420,7 +3420,7 @@ func csvValues(s string) []string {
 
 // activity returns the worker execution step log (incremental via ?since=seq).
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeJSON(w, 200, map[string]any{"items": []any{}, "cursor": 0})
 		return
@@ -3515,7 +3515,7 @@ func activitySessionStore(t *Task, filter db.ActivitySessionFilter) (*db.Explora
 // it to open the single task SSE at since=snapshot_cursor so history (id<=cursor) and
 // the live tail (id>cursor) meet with no gap and no overlap.
 func (s *Server) activityHistory(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "task not found")
 		return
@@ -3589,7 +3589,7 @@ func (s *Server) activityHistory(w http.ResponseWriter, r *http.Request) {
 // tokenStats returns per-worker token usage (input/output/cache read/write) for a
 // task — main agent, planner, and each work#N.
 func (s *Server) tokenStats(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeJSON(w, 200, map[string]any{
 			"workers":  []db.TokenUsage{},
@@ -3620,7 +3620,7 @@ func (s *Server) tokenStats(w http.ResponseWriter, r *http.Request) {
 // (UTC) across all tasks for the past ?days=N days (default 30).
 func (s *Server) tokenDailyStats(w http.ResponseWriter, r *http.Request) {
 	days := atoiDefault(r.URL.Query().Get("days"), 30)
-	if s.m.pg == nil {
+	if s.m.pg == nil || s.restrictedCaller(r) { // fleet-wide aggregate: admin only
 		writeJSON(w, 200, []any{})
 		return
 	}
@@ -3639,7 +3639,7 @@ func (s *Server) tokenDailyStats(w http.ResponseWriter, r *http.Request) {
 // merge chat (conversation) usage into its per-profile / daily token stats — which
 // otherwise count only task (exploration) usage.
 func (s *Server) conversationTokens(w http.ResponseWriter, r *http.Request) {
-	if s.m.pg == nil {
+	if s.m.pg == nil || s.restrictedCaller(r) { // fleet-wide aggregate: admin only
 		writeJSON(w, 200, []any{})
 		return
 	}
@@ -3770,7 +3770,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "token is invalid or expired")
 		return
 	}
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "task not found")
 		return
@@ -3875,7 +3875,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 
 // activityDetail lazily returns the full detail blob for one step.
 func (s *Server) activityDetail(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "no task")
 		return
@@ -4792,7 +4792,7 @@ func (s *Server) testGlobalProxy(w http.ResponseWriter, r *http.Request) {
 // mainSessions lists the task's main-agent conversation segments (newest-first) and
 // the current one. The frontend renders these as switchable sessions under Main Agent.
 func (s *Server) mainSessions(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "task not found")
 		return
@@ -4813,7 +4813,7 @@ func (s *Server) mainSessions(w http.ResponseWriter, r *http.Request) {
 // counter advances — the task's exploration graph, assets and goal are untouched, so
 // the main agent continues over the same task with a clean transcript/context.
 func (s *Server) newMainSession(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "task not found")
 		return
@@ -4831,7 +4831,7 @@ func (s *Server) newMainSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return
@@ -5070,7 +5070,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 }
 
 func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return
@@ -5118,7 +5118,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.scopedTask(r)
 	if t == nil {
 		writeJSON(w, 200, []any{})
 		return

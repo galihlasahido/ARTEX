@@ -84,6 +84,10 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "task not found")
 			return
 		}
+		if s.deniesTask(r, t) {
+			writeErr(w, 403, "you do not have access to this task")
+			return
+		}
 		if !s.engine.beginTaskOperation(id) {
 			writeErr(w, http.StatusConflict, "Task is being deleted; cannot upload attachments")
 			return
@@ -92,6 +96,10 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 		taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 		base = agent.EnsureRunDir(s.m.dir, taskID, 0)
 	} else if sub == "sessions" {
+		if !s.canAccessChatSession(r, id) {
+			writeErr(w, 403, "you do not have access to this session")
+			return
+		}
 		base = agent.EnsureSessionDir(s.m.dir, id)
 	}
 	root, err := os.OpenRoot(s.m.dir)
