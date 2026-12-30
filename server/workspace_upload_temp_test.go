@@ -18,7 +18,7 @@ func TestWorkspaceUploadRemovesTemporaryFiles(t *testing.T) {
 	s := newTestWorkspaceServer(t.TempDir())
 	var left []os.DirEntry
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.wsUpload(w, withPrincipal(r, Principal{UserID: 1}))
+		s.wsUpload(w, withPrincipal(r, Principal{UserID: 1, Role: roleAdmin}))
 		left, _ = os.ReadDir(tmp)
 	}))
 
