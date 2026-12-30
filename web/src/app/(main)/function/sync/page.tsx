@@ -208,12 +208,12 @@ function StatusBadge({ status, loading }: { status: SSStatus | null; loading: bo
   if (status.reachable)
     return (
       <Badge className="bg-emerald-600 hover:bg-emerald-600">
-        <CheckCircle2Icon className="mr-1 size-3" /> {t("Connected")}
+        <CheckCircle2Icon className="me-1 size-3" /> {t("Connected")}
       </Badge>
     );
   return (
     <Badge variant="destructive">
-      <AlertCircleIcon className="mr-1 size-3" /> {t("Unreachable")}
+      <AlertCircleIcon className="me-1 size-3" /> {t("Unreachable")}
     </Badge>
   );
 }
@@ -301,12 +301,13 @@ function SyncWorkbench() {
           <TableCell onClick={(e) => e.stopPropagation()}>
             <Checkbox
               checked={selected.has(p.id)}
+              aria-label={p.name}
               onCheckedChange={() => dispatch({ type: "selection/toggled", id: p.id })}
             />
           </TableCell>
           <TableCell className="font-medium">{p.name}</TableCell>
           <TableCell>{p.tag ? <Badge variant="secondary">{p.tag}</Badge> : "—"}</TableCell>
-          <TableCell className="text-right">{p.AssetCount ?? 0}</TableCell>
+          <TableCell className="text-end">{p.AssetCount ?? 0}</TableCell>
         </TableRow>
       ));
     }
@@ -319,6 +320,7 @@ function SyncWorkbench() {
         <TableCell onClick={(e) => e.stopPropagation()}>
           <Checkbox
             checked={selected.has(t.name)}
+            aria-label={t.name}
             onCheckedChange={() => dispatch({ type: "selection/toggled", id: t.name })}
           />
         </TableCell>
@@ -359,6 +361,7 @@ function SyncWorkbench() {
             <label key={t.key} htmlFor={`at-${t.key}`} className="flex items-center gap-1.5 text-sm">
               <Checkbox
                 id={`at-${t.key}`}
+                aria-label={t.label}
                 checked={!!assetTypes[t.key]}
                 onCheckedChange={(c) => dispatch({ type: "assetTypeToggled", key: t.key, checked: !!c })}
               />
@@ -369,6 +372,7 @@ function SyncWorkbench() {
             <label htmlFor="create-company" className="flex items-center gap-1.5 text-sm">
               <Checkbox
                 id="create-company"
+                aria-label={t("Create a company per project and write its asset scope")}
                 checked={createCompany}
                 onCheckedChange={(c) => dispatch({ type: "createCompanyChanged", checked: !!c })}
               />
@@ -380,9 +384,10 @@ function SyncWorkbench() {
         {/* Search + actions */}
         <div className="flex items-center gap-2">
           <div className="relative max-w-xs flex-1">
-            <SearchIcon className="absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <SearchIcon className="absolute top-1/2 start-2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="pl-8"
+              className="ps-8"
+              aria-label={dimension === "project" ? t("Search project names") : t("Search task names")}
               placeholder={dimension === "project" ? t("Search project names") : t("Search task names")}
               value={search}
               onChange={(e) => dispatch({ type: "searchChanged", search: e.target.value })}
@@ -394,7 +399,14 @@ function SyncWorkbench() {
               }}
             />
           </div>
-          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={load}
+            disabled={loading}
+            aria-label={t("Refresh")}
+            title={t("Refresh")}
+          >
             <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
           </Button>
           <div className="flex-1" />
@@ -411,7 +423,15 @@ function SyncWorkbench() {
               <TableRow>
                 <TableHead className="w-10">
                   <Checkbox
-                    checked={rows.length > 0 && selected.size === rows.length}
+                    checked={(() => {
+                      const selectedOnPage = rows.filter((r) => selected.has(idOf(r))).length;
+                      return rows.length > 0 && selectedOnPage === rows.length
+                        ? true
+                        : selectedOnPage > 0
+                          ? "indeterminate"
+                          : false;
+                    })()}
+                    aria-label={t("Select all")}
                     onCheckedChange={() => dispatch({ type: "allRowsToggled", ids: rows.map(idOf) })}
                   />
                 </TableHead>
@@ -419,7 +439,7 @@ function SyncWorkbench() {
                 {dimension === "project" ? (
                   <>
                     <TableHead>{t("Tag")}</TableHead>
-                    <TableHead className="text-right">{t("Assets")}</TableHead>
+                    <TableHead className="text-end">{t("Assets")}</TableHead>
                   </>
                 ) : (
                   <>

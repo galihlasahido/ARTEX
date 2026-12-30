@@ -39,7 +39,7 @@ func planningLoopFixture(t *testing.T) (*Manager, *Task, *Engine) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
-	task, err := m.CreateTaskWithOptions("Offline regression: compare supplied fixtures, no network or commands.", "Compare fixture A and B; keep goal open until comparison is checked", "ARTEX", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("Offline regression: compare supplied fixtures, no network or commands.", "Compare fixture A and B; keep goal open until comparison is checked", db.TaskCreateOptions{Owner: "ARTEX"})
 	if err != nil {
 		t.Fatal(err)
 	}

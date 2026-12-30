@@ -14,6 +14,7 @@ import (
 )
 
 func TestSSRFVerificationURLValidation(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"", "https://src.example/verify?a=1&a=2&x=%2f", "http://10.1.2.3:8080/check", "http://[::1]:8080/check", "http://[1::2]:80/", "http://[::ffff:192.0.2.1]/", "https://verify.example/path?", "http://internal/verify", "https://src.example./verify"} {
 		if err := validateSSRFVerificationURL(raw); err != nil {
 			t.Errorf("valid URL %q: %v", raw, err)
@@ -200,7 +201,7 @@ func TestSSRFVerificationGoalsGuidance(t *testing.T) {
 			if w := request("PUT", "/api/settings/ssrf-verification", payload); w.Code != 200 {
 				t.Fatal(w.Body.String())
 			}
-			task, err := s.m.CreateTaskWithOptions("ssrf-goals-fixture", "Review fixture", "ARTEX", db.TaskCreateOptions{LLMProfileIDs: []int64{pid}})
+			task, err := s.m.CreateTaskWithOptions("ssrf-goals-fixture", "Review fixture", db.TaskCreateOptions{Owner: "ARTEX", LLMProfileIDs: []int64{pid}})
 			if err != nil {
 				t.Fatal(err)
 			}

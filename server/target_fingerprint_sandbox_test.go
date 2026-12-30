@@ -46,7 +46,7 @@ func TestFingerprintTargetSandboxBlocksUnscopedLoopbackWithGateOff(t *testing.T)
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
 	off := false
-	task, err := m.CreateTaskWithOptions("fp-sandbox-unscoped", "Check "+srv.URL, "ARTEX", db.TaskCreateOptions{TargetGate: &off})
+	task, err := m.CreateTaskWithOptions("fp-sandbox-unscoped", "Check "+srv.URL, db.TaskCreateOptions{Owner: "ARTEX", TargetGate: &off})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestFingerprintTargetSandboxAllowsApprovedScopeAndBlocksOthers(t *testing.T
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
 	off := false
-	task, err := m.CreateTaskWithOptions("fp-sandbox-scoped", "Check "+srv.URL, "ARTEX", db.TaskCreateOptions{TargetGate: &off})
+	task, err := m.CreateTaskWithOptions("fp-sandbox-scoped", "Check "+srv.URL, db.TaskCreateOptions{Owner: "ARTEX", TargetGate: &off})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestFingerprintTargetSandboxFailsClosedWithoutPolicy(t *testing.T) {
 	if m.pg == nil {
 		db.SkipNoPG(t)
 	}
-	task, err := m.CreateTaskWithOptions("fp-sandbox-no-policy", "Check "+srv.URL, "ARTEX", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("fp-sandbox-no-policy", "Check "+srv.URL, db.TaskCreateOptions{Owner: "ARTEX"})
 	if err != nil {
 		t.Fatal(err)
 	}

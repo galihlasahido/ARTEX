@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -94,7 +95,7 @@ func TestRunIntentSweepLoopEmitsGateConstantFactAndOperatorHandoff(t *testing.T)
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteProfile(pid) })
 
-	task, err := m.CreateTaskWithOptions("sweep handoff", "Audit "+target.URL, "ARTEX", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("sweep handoff", "Audit "+target.URL, db.TaskCreateOptions{Owner: "ARTEX",
 		LLMProfileIDs: []int64{pid},
 	})
 	if err != nil {
@@ -119,7 +120,7 @@ func TestRunIntentSweepLoopEmitsGateConstantFactAndOperatorHandoff(t *testing.T)
 	if !s.engine.beginTaskOperation(task.ID) {
 		t.Fatal("beginTaskOperation failed")
 	}
-	ok := s.engine.runIntent(ctx, task, "work#1", worker, intent, token, "", "")
+	ok := s.engine.runIntent(ctx, task, "work#1", worker, intent, token, time.Now(), "", "")
 	s.engine.decInflight(task.ID)
 	if !ok {
 		t.Fatal("runIntent returned false")

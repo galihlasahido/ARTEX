@@ -26,7 +26,8 @@ func (f *targetScopeFixture) runPlannerLoop(t *testing.T, task *Task) {
 // prove_goal leaves behind when it closes the last goal of a task.
 func (f *targetScopeFixture) newTaskWithMetGoal(t *testing.T, opts db.TaskCreateOptions) *Task {
 	t.Helper()
-	created, err := f.m.CreateTaskWithOptions("coverage stop rule probe", "probe goal", "ARTEX", opts)
+	opts.Owner = "ARTEX"
+	created, err := f.m.CreateTaskWithOptions("coverage stop rule probe", "probe goal", opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestCoverageModeOpenFrontierKeepsTaskOpen(t *testing.T) {
 
 	// One cell covered with evidence, the other waived by an operator: the
 	// frontier is closed and the task settles.
-	orders.Outcome, orders.Evidence = db.OutcomeNoIssueFound, "fact 1"
+	orders.Outcome, orders.Evidence, orders.Proven = db.OutcomeNoIssueFound, "fact 1", true
 	if err := as.RecordCoverage(taskID, orders); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +109,29 @@ func TestGoalModeNoOpenGoalStillSettlesDone(t *testing.T) {
 	if n := probe.turn.Load(); n != 0 {
 		t.Fatalf("goal mode ran %d model calls for a task with no open goal, want 0", n)
 	}
+}
+
+// A capped candidate enumeration keeps a coverage-mode task open even when
+// every stored cell is resolved, so automatic completion cannot bypass the
+// omission signal.
+func TestCoverageModeOmittedCandidatesKeepTaskOpen(t *testing.T) {
+	f := newTargetScopeFixture(t)
+	task := f.newTaskWithMetGoal(t, db.TaskCreateOptions{TaskMode: db.TaskModeCoverage})
+	taskID := mustTaskID(t, task.ID)
+	if _, err := f.m.PG().Exec(`UPDATE tasks SET coverage_candidates_omitted=TRUE WHERE id=$1`, taskID); err != nil {
+		t.Fatal(err)
+	}
+	probe := newScopeProbeProvider()
+	f.usePlanner(probe)
+	f.runPlannerLoop(t, task)
+	task.Notify()
+	waitUntil(t, "a planning round for omitted candidates", func() bool {
+		return probe.turn.Load() > 0 || isTerminalStatus(f.m.TaskStatus(task.ID))
+	})
+	if st := f.m.TaskStatus(task.ID); isTerminalStatus(st) {
+		t.Fatalf("task settled %q despite omitted frontier candidates", st)
+	}
+	waitUntil(t, "the planning round to finish", func() bool { return f.e.inflightCount(task.ID) == 0 })
 }
 
 // A device-required frontier cell stays tracked but is not part of the static

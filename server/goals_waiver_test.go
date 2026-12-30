@@ -24,7 +24,7 @@ func TestWaiveGoalSettlesOpenGoalAndKeepsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	task, err := m.CreateTaskWithOptions("waiver store test", "Keep one goal open until waived", "ARTEX", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("waiver store test", "Keep one goal open until waived", db.TaskCreateOptions{Owner: "ARTEX"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestWaiveGoalOnlyOpenGoals(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	task, err := m.CreateTaskWithOptions("waiver guard test", "Guard the waiver state transitions", "ARTEX", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("waiver guard test", "Guard the waiver state transitions", db.TaskCreateOptions{Owner: "ARTEX"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestEditGoalWaiverRequest(t *testing.T) {
 	s := New(ctx, m, "", m.dir, m.dir)
 	t.Cleanup(func() { stopTestServer(t, s, cancel) })
 
-	task, err := m.CreateTaskWithOptions("waiver handler test", "Exercise the waiver endpoint contract", "ARTEX", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("waiver handler test", "Exercise the waiver endpoint contract", db.TaskCreateOptions{Owner: "ARTEX"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestUpdateGoalPayloadRefusesSettledGoal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	task, err := m.CreateTaskWithOptions("waiver edit guard test", "Keep a settled goal's sign-off", "ARTEX", db.TaskCreateOptions{})
+	task, err := m.CreateTaskWithOptions("waiver edit guard test", "Keep a settled goal's sign-off", db.TaskCreateOptions{Owner: "ARTEX"})
 	if err != nil {
 		t.Fatal(err)
 	}

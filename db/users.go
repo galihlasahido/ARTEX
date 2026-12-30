@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -92,7 +93,7 @@ type User struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
 	// Role is the fork's authorization role ('admin' or 'user'); see
-	// migration 0041_users_role.sql. The bootstrap ARTEX account is 'admin'.
+	// migration 0051_users_role.sql. The bootstrap ARTEX account is 'admin'.
 	Role string `json:"role"`
 }
 
@@ -319,9 +320,9 @@ RETURNING created_at, expires_at, last_seen_at`, s.ID, s.UserID, s.ExpiresAt, s.
 // disabled user included (check Active), or nil when there is none. Callers
 // must treat nil as an invalid session: a token whose row is gone is not
 // valid.
-func (d *DB) GetSession(id string) (*UserSession, error) {
+func (d *DB) GetSession(ctx context.Context, id string) (*UserSession, error) {
 	var s UserSession
-	err := d.QueryRow(`SELECT s.id, s.user_id, s.created_at, s.expires_at, s.last_seen_at, s.revoked_at,
+	err := d.QueryRowContext(ctx, `SELECT s.id, s.user_id, s.created_at, s.expires_at, s.last_seen_at, s.revoked_at,
 	s.user_agent, s.client_ip, u.username, u.disabled_at IS NOT NULL, COALESCE(u.role, 'user')
 FROM user_sessions s JOIN users u ON u.id = s.user_id
 WHERE s.id=$1`, id).Scan(
@@ -338,8 +339,8 @@ WHERE s.id=$1`, id).Scan(
 // TouchSession sets last_seen_at to now on an active session. ok is false when
 // the session does not exist, is revoked, has expired or belongs to a
 // disabled user; nothing is written then.
-func (d *DB) TouchSession(id string) (ok bool, err error) {
-	res, err := d.Exec(`UPDATE user_sessions s SET last_seen_at=now()
+func (d *DB) TouchSession(ctx context.Context, id string) (ok bool, err error) {
+	res, err := d.ExecContext(ctx, `UPDATE user_sessions s SET last_seen_at=now()
 FROM users u
 WHERE s.id=$1 AND u.id=s.user_id AND u.disabled_at IS NULL
   AND s.revoked_at IS NULL AND s.expires_at > now()`, id)

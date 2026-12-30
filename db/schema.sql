@@ -96,9 +96,7 @@ CREATE INDEX IF NOT EXISTS idx_av2_task_ids     ON assets USING GIN(task_ids);
 CREATE INDEX IF NOT EXISTS idx_av2_domain       ON assets(domain)      WHERE domain IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_av2_root_domain  ON assets(root_domain) WHERE root_domain IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_av2_ip           ON assets(ip)          WHERE ip IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_av2_c_segment    ON assets USING GIST(c_segment inet_ops) WHERE c_segment IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_av2_technologies ON assets USING GIN(technologies) WHERE type = 'service';
-CREATE INDEX IF NOT EXISTS idx_av2_bound_domains ON assets USING GIN(bound_domains) WHERE type = 'ip';
 CREATE INDEX IF NOT EXISTS idx_av2_open_ports   ON assets USING GIN(open_ports)    WHERE type = 'ip';
 CREATE INDEX IF NOT EXISTS idx_av2_last_seen    ON assets(last_seen DESC);
 CREATE INDEX IF NOT EXISTS idx_av2_type_seen    ON assets(type, last_seen DESC);
@@ -250,6 +248,26 @@ BEGIN
     END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS idx_expnodes_part     ON exploration_nodes(exploration_id, kind);
+CREATE INDEX IF NOT EXISTS idx_expnodes_exp_id_kind ON exploration_nodes(exploration_id, id, kind);
+-- IF NOT EXISTS also skips interrupted builds and unrelated same-named indexes.
+-- Check the ordered keys before recording any pending migrations.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_index i
+        JOIN pg_class idx ON idx.oid = i.indexrelid
+        JOIN pg_am am ON am.oid = idx.relam
+        WHERE i.indrelid = 'exploration_nodes'::regclass
+          AND idx.relname = 'idx_expnodes_exp_id_kind'
+          AND i.indisvalid AND i.indisready
+          AND am.amname = 'btree' AND i.indpred IS NULL AND i.indnkeyatts = 3
+          AND pg_get_indexdef(i.indexrelid, 1, false) = quote_ident('exploration_id')
+          AND pg_get_indexdef(i.indexrelid, 2, false) = quote_ident('id')
+          AND pg_get_indexdef(i.indexrelid, 3, false) = quote_ident('kind')
+    ) THEN
+        RAISE EXCEPTION 'idx_expnodes_exp_id_kind is missing, invalid or has an unexpected definition on exploration_nodes. See docs/ARCHITECTURE.md for index checks and recovery.';
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_expnodes_frontier ON exploration_nodes(exploration_id, priority DESC)
     WHERE kind='intent' AND state='open';
 DROP TRIGGER IF EXISTS trg_expnodes_upd ON exploration_nodes;
@@ -410,6 +428,9 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     user_agent       TEXT NOT NULL DEFAULT '',
     custom_headers   TEXT NOT NULL DEFAULT '',
     extra_body       TEXT NOT NULL DEFAULT '{}',
+    -- LLM response header and idle read timeout in seconds: 0 = inherit server limits, -1 = no timeout, >0 = seconds.
+    request_timeout_seconds INTEGER NOT NULL DEFAULT 0
+        CHECK (request_timeout_seconds >= -1 AND request_timeout_seconds <= 86400),
     -- Retry overrides: attempts 0=use global default / -1=disable / >0=use this value; interval 0=use default exponential backoff / >0=fixed milliseconds.
     -- The three groups correspond to connect retry, empty-response retry, and same-provider safe-window retry; see the ALTER comment below.
     retry_connect_attempts    INTEGER NOT NULL DEFAULT 0,
@@ -552,6 +573,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     queued         BOOLEAN NOT NULL DEFAULT false,
     queued_at      TIMESTAMPTZ,
     queue_mode     TEXT NOT NULL DEFAULT '',
+    worker_memory_profile TEXT NOT NULL DEFAULT 'standard'
+                     CHECK (worker_memory_profile IN ('standard','heavy')),
     llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL,
     active_llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL,
     llm_chain_revision BIGINT NOT NULL DEFAULT 0,
@@ -597,6 +620,8 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS coverage_enabled BOOLEAN NOT NULL DEF
 -- exploration that already owns goals/history.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queued_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queue_mode TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS worker_memory_profile TEXT NOT NULL DEFAULT 'standard'
+    CHECK (worker_memory_profile IN ('standard','heavy'));
 -- Pause freeze for the task timeout budget: stamped when a task is paused; on
 -- admission out of the paused state deadline_at is shifted forward by the paused
 -- interval (now() - paused_at) so pause time does not consume the timeout (#1).
@@ -810,11 +835,12 @@ WHERE t.active_llm_profile_id IS NULL
 CREATE TABLE IF NOT EXISTS task_scope (
     id          BIGSERIAL PRIMARY KEY,
     task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    kind        TEXT NOT NULL CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword','app')),
+    kind        TEXT NOT NULL CHECK (kind IN ('company','root_domain','subdomain','exact_host','ip','cidr','icp','keyword','app')),
     company_id  BIGINT REFERENCES companies(id) ON DELETE CASCADE,  -- kind='company'
     domain      TEXT,          -- root_domain / subdomain
     net         CIDR,          -- ip / cidr
     value       TEXT,          -- icp / keyword
+    port        INTEGER NOT NULL DEFAULT 0 CHECK (port >= 0 AND port <= 65535),
     source      TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','agent','manual','turbo')),
     reason      TEXT,
     expanded    BOOLEAN NOT NULL DEFAULT FALSE,
@@ -824,9 +850,21 @@ ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS expanded BOOLEAN NOT NULL DEFAUL
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE;
 -- Old database upgrade: expand task scope to match the company scope's single-textbox recognition capability.
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS value TEXT;
+ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS port INTEGER NOT NULL DEFAULT 0;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'task_scope'::regclass
+          AND conname = 'task_scope_port_check'
+    ) THEN
+        ALTER TABLE task_scope ADD CONSTRAINT task_scope_port_check
+            CHECK (port >= 0 AND port <= 65535);
+    END IF;
+END $$;
 ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_kind_check;
 ALTER TABLE task_scope ADD CONSTRAINT task_scope_kind_check
-    CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword','app'));
+    CHECK (kind IN ('company','root_domain','subdomain','exact_host','ip','cidr','icp','keyword','app'));
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -842,8 +880,9 @@ BEGIN
 END $$;
 -- Dedup: the same scope entry is stored only once per task (auto-fill bulk inserts rely on it for idempotence).
 DROP INDEX IF EXISTS uq_task_scope;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_task_scope_v2 ON task_scope(
-    task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''));
+DROP INDEX IF EXISTS uq_task_scope_v2;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_task_scope_v3 ON task_scope(
+    task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''), port);
 CREATE INDEX IF NOT EXISTS idx_ts_domain  ON task_scope(domain) WHERE kind IN ('root_domain','subdomain');
 CREATE INDEX IF NOT EXISTS idx_ts_net     ON task_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind = 'company';
@@ -1038,7 +1077,6 @@ CREATE TABLE IF NOT EXISTS tool_usage (
     intent_id      BIGINT,
     session_id     TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_tool_usage_tool ON tool_usage(tool_key, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_usage_task ON tool_usage(task_id);
 
 -- =====================================================================
@@ -1359,6 +1397,11 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS confidence_rationale TEXT NOT NULL
 -- lessons still read status. Server whitelist, no CHECK (same as status).
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_state TEXT NOT NULL DEFAULT 'none';
 CREATE INDEX IF NOT EXISTS idx_findings_report_state ON findings (report_state, created_at DESC);
+-- Optional CVSS v3.1 base vector (#2084), canonical form, validated
+-- server-side (no CHECK, same as status). Only the vector is stored; the
+-- base score and qualitative rating are computed from it on read/export,
+-- never stored. NULL = no vector; such findings behave as before.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS cvss_vector TEXT;
 
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
@@ -1400,7 +1443,6 @@ CREATE TABLE IF NOT EXISTS server_logs (
     tag        TEXT NOT NULL DEFAULT '',
     text       TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_server_logs_id ON server_logs(id DESC);
 
 -- Independent /btw history and the latest provider-ready main checkpoint.
 CREATE TABLE IF NOT EXISTS side_question_sessions (
@@ -1724,6 +1766,7 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS end_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS task_mode TEXT NOT NULL DEFAULT 'goal';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS coverage_profile TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS coverage_risk_classes JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS coverage_candidates_omitted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE coverage_ledger ADD COLUMN IF NOT EXISTS actor TEXT NOT NULL DEFAULT '';
 ALTER TABLE coverage_ledger_history ADD COLUMN IF NOT EXISTS actor TEXT NOT NULL DEFAULT '';
 ALTER TABLE coverage_ledger ADD COLUMN IF NOT EXISTS vector TEXT NOT NULL DEFAULT '';
@@ -1742,6 +1785,9 @@ CREATE TABLE IF NOT EXISTS coverage_frontier (
     evidence        TEXT NOT NULL DEFAULT '',
     waiver_reason   TEXT NOT NULL DEFAULT '',
     waived_by       TEXT NOT NULL DEFAULT '',
+    stagnation_count INTEGER NOT NULL DEFAULT 0,
+    last_stagnation_exchange_id TEXT NOT NULL DEFAULT '',
+    last_stagnation_at TIMESTAMPTZ,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE coverage_frontier ADD COLUMN IF NOT EXISTS vector TEXT NOT NULL DEFAULT '';
@@ -1786,3 +1832,27 @@ CREATE INDEX IF NOT EXISTS idx_coverage_frontier_task_state ON coverage_frontier
 CREATE INDEX IF NOT EXISTS idx_coverage_frontier_task_asset ON coverage_frontier(task_id, state, asset_id);
 CREATE UNIQUE INDEX IF NOT EXISTS coverage_ledger_task_cell_uidx ON coverage_ledger(task_id, surface, risk_area, vector);
 CREATE UNIQUE INDEX IF NOT EXISTS coverage_frontier_task_cell_uidx ON coverage_frontier(task_id, surface, risk_area, actor, vector);
+
+-- Approved extra directories for a task's worker filesystem policy. The agent
+-- requests a path (source='agent'); artex-runner forwards only approved rows,
+-- which artex-exec-wrap enforces with Landlock. decided_by records whether the
+-- LLM review ('model') or an operator ('human') settled the request.
+CREATE TABLE IF NOT EXISTS task_path_scope (
+    id                  BIGSERIAL PRIMARY KEY,
+    task_id             BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    path                TEXT NOT NULL,
+    access              TEXT NOT NULL CHECK (access IN ('read','write')),
+    source              TEXT NOT NULL DEFAULT 'agent' CHECK (source IN ('agent','manual')),
+    request_reason      TEXT,
+    reason              TEXT,
+    approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE,
+    decided_by          TEXT NOT NULL DEFAULT '' CHECK (decided_by IN ('', 'model', 'human')),
+    decision_reason     TEXT,
+    decision_audit      JSONB,
+    review_claim        TEXT NOT NULL DEFAULT '',
+    review_claimed_at   TIMESTAMPTZ,
+    reviewed_at         TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, path, access)
+);
+CREATE INDEX IF NOT EXISTS idx_task_path_scope_task ON task_path_scope(task_id);

@@ -142,7 +142,7 @@ SELECT COUNT(*)
 func TestClearTaskTimeoutHTTPHandler(t *testing.T) {
 	m, s, h, tok := newTimeoutTestHarness(t)
 
-	task, err := m.CreateTaskWithOptions("clear-timeout-test", "Audit https://target.example.test", "ARTEX", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("clear-timeout-test", "Audit https://target.example.test", db.TaskCreateOptions{Owner: "ARTEX",
 		TimeoutSeconds: 600,
 	})
 	if err != nil {
@@ -244,7 +244,7 @@ func TestTaskTimeoutClearDuringSettle(t *testing.T) {
 			return planner, worker
 		})
 
-		task, err := m.CreateTaskWithOptions("clear-during-settle", "verify settle race", "ARTEX", db.TaskCreateOptions{
+		task, err := m.CreateTaskWithOptions("clear-during-settle", "verify settle race", db.TaskCreateOptions{Owner: "ARTEX",
 			TimeoutSeconds: 1,
 		})
 		if err != nil {
@@ -361,7 +361,7 @@ func TestTaskTimeoutClearDuringSettle(t *testing.T) {
 			return planner, worker
 		})
 
-		task, err := m.CreateTaskWithOptions("clear-before-settle", "verify delete beats settle", "ARTEX", db.TaskCreateOptions{
+		task, err := m.CreateTaskWithOptions("clear-before-settle", "verify delete beats settle", db.TaskCreateOptions{Owner: "ARTEX",
 			TimeoutSeconds: 1,
 		})
 		if err != nil {
@@ -464,7 +464,7 @@ func TestTaskTimeoutClearDuringSettle(t *testing.T) {
 func TestTaskTimeoutClearConcurrentExtend(t *testing.T) {
 	m, s, h, tok := newTimeoutTestHarness(t)
 
-	task, err := m.CreateTaskWithOptions("clear-concurrent-extend", "verify extend cannot resurrect timeout", "ARTEX", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("clear-concurrent-extend", "verify extend cannot resurrect timeout", db.TaskCreateOptions{Owner: "ARTEX",
 		TimeoutSeconds: 600,
 	})
 	if err != nil {
@@ -536,7 +536,7 @@ func TestTaskTimeoutClearConcurrentTerminalStatus(t *testing.T) {
 	t.Run("db_terminal_commit_blocks_delete", func(t *testing.T) {
 		m, s, h, tok := newTimeoutTestHarness(t)
 
-		task, err := m.CreateTaskWithOptions("clear-concurrent-terminal-db", "verify terminal history preserved", "ARTEX", db.TaskCreateOptions{
+		task, err := m.CreateTaskWithOptions("clear-concurrent-terminal-db", "verify terminal history preserved", db.TaskCreateOptions{Owner: "ARTEX",
 			TimeoutSeconds: 600,
 		})
 		if err != nil {
@@ -593,7 +593,7 @@ func TestTaskTimeoutClearConcurrentTerminalStatus(t *testing.T) {
 	t.Run("manager_set_status_done_blocks_delete", func(t *testing.T) {
 		m, s, h, tok := newTimeoutTestHarness(t)
 
-		task, err := m.CreateTaskWithOptions("clear-concurrent-terminal-mgr", "verify manager status race", "ARTEX", db.TaskCreateOptions{
+		task, err := m.CreateTaskWithOptions("clear-concurrent-terminal-mgr", "verify manager status race", db.TaskCreateOptions{Owner: "ARTEX",
 			TimeoutSeconds: 600,
 		})
 		if err != nil {
@@ -660,7 +660,7 @@ func TestTaskTimeoutClearConcurrentTerminalStatus(t *testing.T) {
 func TestTaskTimeoutClearConcurrentDoubleDelete(t *testing.T) {
 	m, s, h, tok := newTimeoutTestHarness(t)
 
-	task, err := m.CreateTaskWithOptions("clear-double-delete", "verify single removal activity", "ARTEX", db.TaskCreateOptions{
+	task, err := m.CreateTaskWithOptions("clear-double-delete", "verify single removal activity", db.TaskCreateOptions{Owner: "ARTEX",
 		TimeoutSeconds: 600,
 	})
 	if err != nil {
